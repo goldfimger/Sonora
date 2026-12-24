@@ -1,0 +1,824 @@
+package com.example.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.Equalizer
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Lyrics
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.ui.LyricsState
+import com.example.ui.SLEEP_TIMER_MAX_MINUTES
+import com.example.ui.SLEEP_TIMER_MIN_MINUTES
+import com.example.ui.navigation.Routes
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+private val SLEEP_TIMER_PRESETS_MINUTES = listOf(15, 30, 45, 60, 90, 120)
+
+@Composable
+fun NowPlayingOverlay(
+  expandProgress: Float,
+  fullHeightPx: Float,
+  isPlaying: Boolean,
+  lyricsState: LyricsState,
+  lyricsEnabled: Boolean,
+  visualizerEnabled: Boolean,
+  sleepTimerRemainingSeconds: Long?,
+  onDragDelta: (Float) -> Unit,
+  onDragEnd: (Float) -> Unit,
+  onDismiss: () -> Unit,
+  onToggleLyrics: () -> Unit,
+  onToggleVisualizer: () -> Unit,
+  onStartSleepTimer: (Int) -> Unit,
+  onCancelSleepTimer: () -> Unit,
+  onNavigateAndMinimize: (String) -> Unit,
+) {
+  val clampedProgress = expandProgress.coerceIn(0f, 1f)
+  BackHandler(enabled = clampedProgress > 0.15f, onBack = onDismiss)
+
+  if (clampedProgress <= 0.001f) return
+
+  var showTimerDialog by remember { mutableStateOf(false) }
+  var seekPreview by remember { mutableFloatStateOf(0f) }
+  val scrollState = rememberScrollState()
+
+  val currentProgress by rememberUpdatedState(clampedProgress)
+  val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+  val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+
+  val dragState = rememberDraggableState { delta -> currentOnDragDelta(delta) }
+
+  // NestedScroll bridges inner verticalScroll / lyrics LazyColumn with sheet drag-to-minimize.
+  val sheetNestedScroll = remember(scrollState) {
+    object : NestedScrollConnection {
+      override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source != NestedScrollSource.UserInput) return Offset.Zero
+        val dy = available.y
+        val draggingDownAtTop = dy > 0f && scrollState.value == 0
+        val sheetPartiallyOpen = currentProgress < 0.999f
+        if (draggingDownAtTop || sheetPartiallyOpen) {
+          currentOnDragDelta(dy)
+          return Offset(0f, dy)
+        }
+        return Offset.Zero
+      }
+
+      override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource,
+      ): Offset {
+        if (source == NestedScrollSource.UserInput && available.y > 0f) {
+          currentOnDragDelta(available.y)
+          return Offset(0f, available.y)
+        }
+        return Offset.Zero
+      }
+
+      override suspend fun onPreFling(available: Velocity): Velocity {
+        if (currentProgress < 0.999f) {
+          currentOnDragEnd(available.y)
+          return available
+        }
+        return Velocity.Zero
+      }
+
+      override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        if (currentProgress < 0.999f) {
+          currentOnDragEnd(available.y)
+          return available
+        }
+        return Velocity.Zero
+      }
+    }
+  }
+
+  val sheetScale = 0.88f + (0.12f * clampedProgress)
+  val cornerRadiusDp = ((1f - clampedProgress) * 28f).dp
+  val scrimAlpha = clampedProgress * 0.55f
+  val contentAlpha = (clampedProgress * 2.8f).coerceIn(0f, 1f)
+  val density = LocalDensity.current
+  val safeHeightPx = if (fullHeightPx > 1f) fullHeightPx else with(density) { 800.dp.toPx() }
+
+  Box(
+    modifier =
+      Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha))
+  ) {
+    Surface(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            translationY = (1f - clampedProgress) * safeHeightPx
+            scaleX = sheetScale
+            scaleY = sheetScale
+            transformOrigin = TransformOrigin(0.5f, 1f)
+            alpha = contentAlpha
+          }
+          .clip(RoundedCornerShape(topStart = cornerRadiusDp, topEnd = cornerRadiusDp))
+          .nestedScroll(sheetNestedScroll)
+          .draggable(
+            orientation = Orientation.Vertical,
+            state = dragState,
+            onDragStopped = { velocity -> currentOnDragEnd(velocity) },
+          ),
+      color = MaterialTheme.colorScheme.background,
+    ) {
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        // Top drag pill handle (replaces back arrow)
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(40.dp)
+              .draggable(
+                orientation = Orientation.Vertical,
+                state = dragState,
+                onDragStopped = { velocity -> currentOnDragEnd(velocity) },
+              )
+              .clickable(onClick = onDismiss)
+              .testTag("now_playing_drag_pill"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier =
+              Modifier.width(44.dp)
+                .height(5.dp)
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.outlineVariant)
+          )
+        }
+
+        // Balanced vertical layout so top and bottom breathing space stay symmetrical.
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          val minBodyHeight = maxHeight
+
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = minBodyHeight)
+                .verticalScroll(scrollState)
+                .padding(top = 8.dp, bottom = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly,
+          ) {
+            // Group 1: 3-layer Artwork -> Beat Visualizer -> Synced Lyrics
+            Box(
+              modifier =
+                Modifier.widthIn(max = 390.dp)
+                  .fillMaxWidth(0.90f)
+                  .aspectRatio(1f)
+                  .clip(RoundedCornerShape(28.dp))
+                  .testTag("now_playing_artwork_stage"),
+              contentAlignment = Alignment.Center,
+            ) {
+              // Layer 1: Album artwork
+              Image(
+                painter = painterResource(id = R.drawable.img_album_placeholder),
+                contentDescription = stringResource(R.string.cd_album_art),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+
+              // Layer 2: Beat visualizer (flat baseline when idle, animated only while playing)
+              androidx.compose.animation.AnimatedVisibility(
+                visible = visualizerEnabled,
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.fillMaxSize(),
+              ) {
+                BeatVisualizerOverlay(
+                  isPlaying = isPlaying,
+                  primaryColor = MaterialTheme.colorScheme.primary,
+                  secondaryColor = MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier.fillMaxSize().testTag("now_playing_visualizer_overlay"),
+                )
+              }
+
+              // Layer 3: Synchronized auto-scrolling lyrics overlay (hidden when no lyrics)
+              androidx.compose.animation.AnimatedVisibility(
+                visible = lyricsEnabled && lyricsState.lines.isNotEmpty(),
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.fillMaxSize(),
+              ) {
+                ArtworkLyricsOverlay(
+                  lyricsState = lyricsState,
+                  modifier = Modifier.fillMaxSize().testTag("now_playing_lyrics_overlay"),
+                )
+              }
+            }
+
+            // Group 2: Song metadata + seek slider
+            Column(
+              modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = stringResource(R.string.mini_player_idle_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = stringResource(R.string.mini_player_idle_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                IconButton(
+                  onClick = { onNavigateAndMinimize(Routes.FAVORITES) },
+                  modifier = Modifier.testTag("now_playing_favorite_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.FavoriteBorder,
+                    contentDescription = stringResource(R.string.cd_favorite),
+                  )
+                }
+              }
+
+              Column(modifier = Modifier.fillMaxWidth()) {
+                Slider(
+                  value = seekPreview,
+                  onValueChange = { seekPreview = it },
+                  enabled = false,
+                  modifier = Modifier.fillMaxWidth().testTag("now_playing_seek_slider"),
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    "00:00",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Text(
+                    "00:00",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+
+            // Group 3: Main playback controls
+            Row(
+              modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceEvenly,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              IconButton(
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.testTag("now_playing_shuffle_button"),
+              ) {
+                Icon(
+                  Icons.Outlined.Shuffle,
+                  contentDescription = stringResource(R.string.cd_shuffle),
+                )
+              }
+              IconButton(
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.testTag("now_playing_prev_button"),
+              ) {
+                Icon(
+                  Icons.Filled.SkipPrevious,
+                  contentDescription = stringResource(R.string.cd_previous),
+                  modifier = Modifier.size(32.dp),
+                )
+              }
+              FilledIconButton(
+                onClick = { onNavigateAndMinimize(Routes.SONGS) },
+                shape = CircleShape,
+                colors =
+                  IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                  ),
+                modifier = Modifier.size(68.dp).testTag("now_playing_play_button"),
+              ) {
+                Icon(
+                  Icons.Filled.PlayArrow,
+                  contentDescription = stringResource(R.string.cd_play_pause),
+                  modifier = Modifier.size(34.dp),
+                )
+              }
+              IconButton(
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.testTag("now_playing_next_button"),
+              ) {
+                Icon(
+                  Icons.Filled.SkipNext,
+                  contentDescription = stringResource(R.string.cd_next),
+                  modifier = Modifier.size(32.dp),
+                )
+              }
+              IconButton(
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.testTag("now_playing_repeat_button"),
+              ) {
+                Icon(
+                  Icons.Outlined.Repeat,
+                  contentDescription = stringResource(R.string.cd_repeat),
+                )
+              }
+            }
+
+            // Group 4: Utility action row: EQ, Visualizer, Lyrics Toggle, Sleep Timer, Queue
+            Row(
+              modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceEvenly,
+              verticalAlignment = Alignment.Top,
+            ) {
+              NowPlayingActionButton(
+                icon = Icons.Outlined.Equalizer,
+                label = "EQ",
+                active = false,
+                onClick = { onNavigateAndMinimize(Routes.EQUALIZER) },
+                testTag = "now_playing_equalizer_button",
+              )
+              NowPlayingActionButton(
+                icon = Icons.Outlined.GraphicEq,
+                label = "Visual",
+                active = visualizerEnabled,
+                onClick = onToggleVisualizer,
+                testTag = "now_playing_visualizer_toggle",
+              )
+              NowPlayingActionButton(
+                icon = Icons.Outlined.Lyrics,
+                label = "Lyrics",
+                active = lyricsEnabled,
+                onClick = onToggleLyrics,
+                testTag = "now_playing_lyrics_toggle",
+              )
+              NowPlayingActionButton(
+                icon = Icons.Outlined.Timer,
+                label =
+                  if (sleepTimerRemainingSeconds != null) {
+                    formatCountdown(sleepTimerRemainingSeconds)
+                  } else {
+                    "Timer"
+                  },
+                active = sleepTimerRemainingSeconds != null,
+                onClick = { showTimerDialog = true },
+                testTag = "now_playing_timer_button",
+              )
+              NowPlayingActionButton(
+                icon = Icons.AutoMirrored.Outlined.QueueMusic,
+                label = "Queue",
+                active = false,
+                onClick = { onNavigateAndMinimize(Routes.QUEUE) },
+                testTag = "now_playing_queue_button",
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showTimerDialog) {
+    SleepTimerDialog(
+      remainingSeconds = sleepTimerRemainingSeconds,
+      onDismiss = { showTimerDialog = false },
+      onStartTimer = { minutes ->
+        onStartSleepTimer(minutes)
+        showTimerDialog = false
+      },
+      onCancelTimer = {
+        onCancelSleepTimer()
+        showTimerDialog = false
+      },
+    )
+  }
+}
+
+@Composable
+private fun BeatVisualizerOverlay(
+  isPlaying: Boolean,
+  primaryColor: Color,
+  secondaryColor: Color,
+  modifier: Modifier = Modifier,
+) {
+  if (!isPlaying) {
+    // Standby flat baseline when nothing is playing (zero idle bouncing or glow)
+    Canvas(modifier = modifier) {
+      val barCount = 28
+      val baselineY = size.height * 0.86f
+      val horizontalPad = size.width * 0.08f
+      val usableWidth = size.width - horizontalPad * 2f
+      val step = usableWidth / barCount
+      val barWidth = (step * 0.54f).coerceAtLeast(3f)
+      val flatHeight = 3.dp.toPx()
+
+      for (i in 0 until barCount) {
+        val x = horizontalPad + i * step + (step - barWidth) / 2f
+        val top = baselineY - flatHeight / 2f
+        drawRoundRect(
+          color = primaryColor.copy(alpha = 0.34f),
+          topLeft = Offset(x, top),
+          size = Size(barWidth, flatHeight),
+          cornerRadius = CornerRadius(flatHeight / 2f, flatHeight / 2f),
+        )
+      }
+    }
+    return
+  }
+
+  val transition = rememberInfiniteTransition(label = "beat_visualizer")
+  val phase by
+    transition.animateFloat(
+      initialValue = 0f,
+      targetValue = (Math.PI * 2).toFloat(),
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(durationMillis = 1_100, easing = LinearEasing),
+          repeatMode = RepeatMode.Restart,
+        ),
+      label = "beat_phase",
+    )
+
+  Canvas(modifier = modifier) {
+    val barCount = 28
+    val centerY = size.height * 0.56f
+    val maxBarHeight = size.height * 0.42f
+    val horizontalPad = size.width * 0.08f
+    val usableWidth = size.width - horizontalPad * 2f
+    val step = usableWidth / barCount
+    val barWidth = (step * 0.54f).coerceAtLeast(3f)
+
+    // Subtle radial beat aura behind bars while actively playing
+    val pulse = (0.5f + 0.5f * sin(phase * 2f))
+    drawCircle(
+      brush =
+        Brush.radialGradient(
+          colors =
+            listOf(
+              primaryColor.copy(alpha = 0.28f * pulse + 0.12f),
+              Color.Transparent,
+            ),
+          center = Offset(size.width / 2f, centerY),
+          radius = size.minDimension * (0.38f + 0.06f * pulse),
+        ),
+      radius = size.minDimension * 0.45f,
+      center = Offset(size.width / 2f, centerY),
+    )
+
+    for (i in 0 until barCount) {
+      val normalizedPos = (i - barCount / 2f) / (barCount / 2f)
+      val envelope = 1f - abs(normalizedPos) * 0.55f
+      val waveA = abs(sin(phase + i * 0.42f))
+      val waveB = abs(sin(phase * 1.6f - i * 0.27f))
+      val level = ((waveA * 0.6f + waveB * 0.4f) * envelope).coerceIn(0.12f, 1f)
+      val barHeight = maxBarHeight * level
+      val x = horizontalPad + i * step + (step - barWidth) / 2f
+      val top = centerY - barHeight / 2f
+
+      val barColor =
+        if (i % 5 == 0) secondaryColor.copy(alpha = 0.72f)
+        else primaryColor.copy(alpha = 0.68f)
+
+      drawRoundRect(
+        color = barColor,
+        topLeft = Offset(x, top),
+        size = Size(barWidth, barHeight),
+        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+      )
+    }
+  }
+}
+
+@Composable
+private fun ArtworkLyricsOverlay(
+  lyricsState: LyricsState,
+  modifier: Modifier = Modifier,
+) {
+  if (lyricsState.lines.isEmpty()) return
+
+  Box(
+    modifier =
+      modifier.background(
+        Brush.verticalGradient(
+          colors =
+            listOf(
+              Color.Black.copy(alpha = 0.52f),
+              Color.Black.copy(alpha = 0.34f),
+              Color.Black.copy(alpha = 0.64f),
+            )
+        )
+      ),
+    contentAlignment = Alignment.Center,
+  ) {
+    val listState = rememberLazyListState()
+    val activeIndex = lyricsState.activeLineIndex
+
+    LaunchedEffect(activeIndex) {
+      if (activeIndex >= 0 && activeIndex < lyricsState.lines.size) {
+        listState.animateScrollToItem(index = activeIndex)
+      }
+    }
+
+    LazyColumn(
+      state = listState,
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 96.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      itemsIndexed(lyricsState.lines) { index, line ->
+        val isActive = index == activeIndex
+        Text(
+          text = line.text,
+          color =
+            if (isActive) MaterialTheme.colorScheme.primary
+            else Color.White.copy(alpha = if (index < activeIndex) 0.52f else 0.72f),
+          fontSize = if (isActive) 19.sp else 14.sp,
+          fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+          lineHeight = if (isActive) 26.sp else 20.sp,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun NowPlayingActionButton(
+  icon: ImageVector,
+  label: String,
+  active: Boolean,
+  onClick: () -> Unit,
+  testTag: String,
+) {
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier =
+      Modifier.widthIn(min = 58.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .clickable(onClick = onClick)
+        .padding(horizontal = 6.dp, vertical = 6.dp)
+        .testTag(testTag),
+  ) {
+    Box(
+      modifier =
+        Modifier.size(40.dp)
+          .clip(CircleShape)
+          .background(
+            if (active) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh
+          ),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint =
+          if (active) MaterialTheme.colorScheme.onPrimaryContainer
+          else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(20.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color =
+        if (active) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun SleepTimerDialog(
+  remainingSeconds: Long?,
+  onDismiss: () -> Unit,
+  onStartTimer: (Int) -> Unit,
+  onCancelTimer: () -> Unit,
+) {
+  var selectedMinutes by remember { mutableIntStateOf(30) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Sleep Timer") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+          text =
+            if (remainingSeconds != null) {
+              "Timer aktif: ${formatCountdown(remainingSeconds)} tersisa."
+            } else {
+              "Hentikan pemutaran otomatis (15 menit – 2 jam)."
+            },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          SLEEP_TIMER_PRESETS_MINUTES.forEach { minutes ->
+            val label =
+              if (minutes >= 60) {
+                "${minutes / 60}j${if (minutes % 60 > 0) " ${minutes % 60}m" else ""}"
+              } else {
+                "${minutes}m"
+              }
+            FilterChip(
+              selected = selectedMinutes == minutes,
+              onClick = { selectedMinutes = minutes },
+              label = { Text(label) },
+              modifier = Modifier.testTag("sleep_timer_preset_$minutes"),
+            )
+          }
+        }
+
+        Column {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text("Durasi", style = MaterialTheme.typography.labelMedium)
+            Text(
+              text = formatMinutesLabel(selectedMinutes),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          Slider(
+            value = selectedMinutes.toFloat(),
+            onValueChange = {
+              selectedMinutes =
+                it.roundToInt().coerceIn(SLEEP_TIMER_MIN_MINUTES, SLEEP_TIMER_MAX_MINUTES)
+            },
+            valueRange = SLEEP_TIMER_MIN_MINUTES.toFloat()..SLEEP_TIMER_MAX_MINUTES.toFloat(),
+            steps = ((SLEEP_TIMER_MAX_MINUTES - SLEEP_TIMER_MIN_MINUTES) / 5) - 1,
+            modifier = Modifier.fillMaxWidth().testTag("sleep_timer_slider"),
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onStartTimer(selectedMinutes) },
+        modifier = Modifier.testTag("sleep_timer_start_button"),
+      ) {
+        Text("Mulai")
+      }
+    },
+    dismissButton = {
+      Row {
+        if (remainingSeconds != null) {
+          TextButton(
+            onClick = onCancelTimer,
+            modifier = Modifier.testTag("sleep_timer_cancel_button"),
+          ) {
+            Text("Matikan")
+          }
+        }
+        TextButton(onClick = onDismiss) { Text("Batal") }
+      }
+    },
+  )
+}
+
+fun formatCountdown(totalSeconds: Long): String {
+  val safe = totalSeconds.coerceAtLeast(0L)
+  val hours = safe / 3600L
+  val minutes = (safe % 3600L) / 60L
+  val seconds = safe % 60L
+  return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
+  else "%02d:%02d".format(minutes, seconds)
+}
+
+private fun formatMinutesLabel(minutes: Int): String {
+  val h = minutes / 60
+  val m = minutes % 60
+  return when {
+    h > 0 && m > 0 -> "$h jam $m menit"
+    h > 0 -> "$h jam"
+    else -> "$m menit"
+  }
+}

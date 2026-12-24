@@ -1,0 +1,594 @@
+package com.example.ui.navigation
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.OndemandVideo
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.core.compat.DeviceCompat
+import com.example.ui.SonoraViewModel
+import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.NowPlayingOverlay
+import com.example.ui.components.SonoraTopBar
+import com.example.ui.screens.AudioLabScreen
+import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryCategoryScreen
+import com.example.ui.screens.PlaylistsScreen
+import com.example.ui.screens.QueueScreen
+import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.YouTubeMusicScreen
+
+private data class TopLevelDestination(
+  val route: String,
+  val labelRes: Int,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
+  val testTag: String,
+)
+
+private val TOP_LEVEL_DESTINATIONS =
+  listOf(
+    TopLevelDestination(
+      route = Routes.HOME,
+      labelRes = R.string.nav_home,
+      selectedIcon = Icons.Filled.Home,
+      unselectedIcon = Icons.Outlined.Home,
+      testTag = "nav_home",
+    ),
+    TopLevelDestination(
+      route = Routes.SONGS,
+      labelRes = R.string.nav_library,
+      selectedIcon = Icons.Filled.MusicNote,
+      unselectedIcon = Icons.Outlined.MusicNote,
+      testTag = "nav_songs",
+    ),
+    TopLevelDestination(
+      route = Routes.PLAYLISTS,
+      labelRes = R.string.nav_playlists,
+      selectedIcon = Icons.Filled.LibraryMusic,
+      unselectedIcon = Icons.Outlined.LibraryMusic,
+      testTag = "nav_playlists",
+    ),
+    TopLevelDestination(
+      route = Routes.YOUTUBE_MUSIC,
+      labelRes = R.string.nav_youtube_music,
+      selectedIcon = Icons.Filled.OndemandVideo,
+      unselectedIcon = Icons.Outlined.OndemandVideo,
+      testTag = "nav_youtube_music",
+    ),
+  )
+
+@Composable
+fun SonoraApp(viewModel: SonoraViewModel) {
+  val navController = rememberNavController()
+  val backStackEntry by navController.currentBackStackEntryAsState()
+  val currentDestination = backStackEntry?.destination
+  val currentRoute = currentDestination?.route ?: Routes.HOME
+
+  val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+  val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+  val pendingYouTubeUrl by viewModel.pendingYouTubeUrl.collectAsStateWithLifecycle()
+  val openYouTubeTabEvent by viewModel.openYouTubeTabEvent.collectAsStateWithLifecycle()
+  val favoritesCount by viewModel.favoritesCount.collectAsStateWithLifecycle()
+  val recentCount by viewModel.recentCount.collectAsStateWithLifecycle()
+  val mostPlayedCount by viewModel.mostPlayedCount.collectAsStateWithLifecycle()
+  val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
+  val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
+  val hasNotificationPermission by viewModel.hasNotificationPermission.collectAsStateWithLifecycle()
+  val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+  val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+  val sleepTimerRemainingSeconds by
+    viewModel.sleepTimerRemainingSeconds.collectAsStateWithLifecycle()
+  val sleepTimerFinishedMessage by
+    viewModel.sleepTimerFinishedMessage.collectAsStateWithLifecycle()
+  val audioLabState by viewModel.audioLabState.collectAsStateWithLifecycle()
+
+  var savedNowPlayingOpen by rememberSaveable { mutableStateOf(false) }
+  val sheetProgress = remember { Animatable(if (savedNowPlayingOpen) 1f else 0f) }
+  val scope = rememberCoroutineScope()
+  val density = LocalDensity.current
+  var containerHeightPx by remember { mutableFloatStateOf(0f) }
+  val effectiveHeightPx =
+    if (containerHeightPx > 1f) containerHeightPx else with(density) { 800.dp.toPx() }
+  val snackbarHostState = remember { SnackbarHostState() }
+
+  val expandSheet: () -> Unit = {
+    savedNowPlayingOpen = true
+    scope.launch {
+      sheetProgress.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+      )
+    }
+  }
+  val collapseSheet: () -> Unit = {
+    savedNowPlayingOpen = false
+    scope.launch {
+      sheetProgress.animateTo(
+        targetValue = 0f,
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium),
+      )
+    }
+  }
+  val dragSheetBy: (Float) -> Unit = { deltaYPx ->
+    val next = (sheetProgress.value - deltaYPx / effectiveHeightPx).coerceIn(0f, 1f)
+    scope.launch(start = CoroutineStart.UNDISPATCHED) { sheetProgress.snapTo(next) }
+  }
+  val settleSheet: (Float) -> Unit = { velocityYPxPerSec ->
+    val flickUp = velocityYPxPerSec < -600f
+    val flickDown = velocityYPxPerSec > 600f
+    val shouldExpand =
+      when {
+        flickUp -> true
+        flickDown -> false
+        savedNowPlayingOpen -> sheetProgress.value >= 0.72f
+        else -> sheetProgress.value >= 0.28f
+      }
+    savedNowPlayingOpen = shouldExpand
+    val target = if (shouldExpand) 1f else 0f
+    val initialVelNormalized = -velocityYPxPerSec / effectiveHeightPx
+    scope.launch {
+      sheetProgress.animateTo(
+        targetValue = target,
+        initialVelocity = initialVelNormalized,
+        animationSpec =
+          if (shouldExpand) spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+          else spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium),
+      )
+    }
+  }
+
+  LaunchedEffect(sleepTimerFinishedMessage) {
+    val msg = sleepTimerFinishedMessage
+    if (msg != null) {
+      snackbarHostState.showSnackbar(msg)
+      viewModel.consumeSleepTimerFinishedMessage()
+    }
+  }
+
+  val audioPermissionLauncher =
+    rememberLauncherForActivityResult(contract = ActivityResultContracts.RequestPermission()) {
+      viewModel.refreshPermissions()
+    }
+  val notificationPermissionLauncher =
+    rememberLauncherForActivityResult(contract = ActivityResultContracts.RequestPermission()) {
+      viewModel.refreshPermissions()
+    }
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshPermissions()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  val requestAudioPermission: () -> Unit = {
+    audioPermissionLauncher.launch(DeviceCompat.requiredAudioPermission())
+  }
+  val requestNotificationPermission: () -> Unit = {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+  }
+
+  val topLevelRoutes = TOP_LEVEL_DESTINATIONS.map { it.route }.toSet()
+  val isTopLevel = currentRoute in topLevelRoutes
+  // Hide navigation tabs in Settings; during Now Playing the sheet cleanly covers the entire screen.
+  val showNavTabs = currentRoute != Routes.SETTINGS
+  val showMiniPlayer =
+    currentRoute != Routes.AUDIO_LAB &&
+      currentRoute != Routes.YOUTUBE_MUSIC &&
+      currentRoute != Routes.SETTINGS
+
+  val navigateTopLevel: (String) -> Unit = { route ->
+    navController.navigate(route) {
+      popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+      launchSingleTop = true
+      restoreState = true
+    }
+  }
+
+  LaunchedEffect(openYouTubeTabEvent) {
+    if (openYouTubeTabEvent) {
+      navigateTopLevel(Routes.YOUTUBE_MUSIC)
+      viewModel.consumeOpenYouTubeTabEvent()
+    }
+  }
+
+  val navigateTo: (String) -> Unit = { route ->
+    if (route in topLevelRoutes) {
+      navigateTopLevel(route)
+    } else {
+      navController.navigate(route) { launchSingleTop = true }
+    }
+  }
+
+  val (screenTitle, screenSubtitle) =
+    when (currentRoute) {
+      Routes.HOME -> stringResource(R.string.app_name) to null
+      Routes.SONGS -> stringResource(R.string.nav_library) to "All local audio tracks"
+      Routes.ALBUMS -> stringResource(R.string.nav_albums) to "Grouped by album"
+      Routes.ARTISTS -> stringResource(R.string.nav_artists) to "Grouped by artist"
+      Routes.GENRES -> stringResource(R.string.nav_genres) to "Browse music genres"
+      Routes.FOLDERS -> stringResource(R.string.nav_folders) to "Internal storage & SD card"
+      Routes.PLAYLISTS -> stringResource(R.string.nav_playlists) to "Saved collections"
+      Routes.FAVORITES -> stringResource(R.string.nav_favorites) to "Saved favorite tracks"
+      Routes.RECENTLY_PLAYED -> stringResource(R.string.nav_recent) to "Listening history"
+      Routes.MOST_PLAYED -> stringResource(R.string.nav_most_played) to "Top played tracks"
+      Routes.SEARCH -> stringResource(R.string.nav_search) to "Find songs, albums & playlists"
+      Routes.YOUTUBE_MUSIC -> stringResource(R.string.nav_youtube_music) to null
+      Routes.QUEUE -> stringResource(R.string.nav_queue) to "Up next"
+      Routes.EQUALIZER -> stringResource(R.string.nav_equalizer) to "AudioFX & DSP presets"
+      Routes.SETTINGS -> stringResource(R.string.nav_settings) to "Theme, codecs & device info"
+      Routes.AUDIO_LAB ->
+        stringResource(R.string.audio_lab_title) to stringResource(R.string.audio_lab_subtitle)
+      else -> stringResource(R.string.app_name) to null
+    }
+
+  Box(
+    modifier =
+      Modifier.fillMaxSize().onSizeChanged { size -> containerHeightPx = size.height.toFloat() }
+  ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      val useNavRail = maxWidth >= 600.dp
+
+      Row(modifier = Modifier.fillMaxSize()) {
+        if (useNavRail && showNavTabs) {
+          NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+          ) {
+            TOP_LEVEL_DESTINATIONS.forEach { dest ->
+              val selected =
+                currentDestination?.hierarchy?.any { it.route == dest.route } == true
+              NavigationRailItem(
+                selected = selected,
+                onClick = { navigateTopLevel(dest.route) },
+                icon = {
+                  Icon(
+                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                    contentDescription = stringResource(dest.labelRes),
+                  )
+                },
+                label = { Text(stringResource(dest.labelRes)) },
+                modifier = Modifier.testTag(dest.testTag),
+              )
+            }
+          }
+        }
+
+        Scaffold(
+          modifier = Modifier.weight(1f),
+          containerColor = MaterialTheme.colorScheme.background,
+          snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+          topBar = {
+            // Hide extra TopAppBar header on YouTube Music tab for full-height player immersion.
+            if (currentRoute != Routes.YOUTUBE_MUSIC) {
+              SonoraTopBar(
+                title = screenTitle,
+                subtitle = screenSubtitle,
+                showBack = !isTopLevel,
+                onBack = { navController.popBackStack() },
+                showHomeActions = currentRoute == Routes.HOME,
+                onSearchClick = { navigateTo(Routes.SEARCH) },
+                onEqualizerClick = { navigateTo(Routes.EQUALIZER) },
+                onAudioLabClick = { navigateTo(Routes.AUDIO_LAB) },
+                onSettingsClick = { navigateTo(Routes.SETTINGS) },
+              )
+            }
+          },
+          bottomBar = {
+            Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+              if (showMiniPlayer) {
+                MiniPlayerBar(
+                  onOpenNowPlaying = expandSheet,
+                  expandProgress = sheetProgress.value,
+                  onDragDelta = dragSheetBy,
+                  onDragEnd = settleSheet,
+                )
+              }
+              if (!useNavRail && showNavTabs) {
+                NavigationBar(
+                  containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                  windowInsets = WindowInsets(0, 0, 0, 0),
+                ) {
+                  TOP_LEVEL_DESTINATIONS.forEach { dest ->
+                    val selected =
+                      currentDestination?.hierarchy?.any { it.route == dest.route } == true
+                    NavigationBarItem(
+                      selected = selected,
+                      onClick = { navigateTopLevel(dest.route) },
+                      icon = {
+                        Icon(
+                          imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                          contentDescription = stringResource(dest.labelRes),
+                        )
+                      },
+                      label = { Text(stringResource(dest.labelRes)) },
+                      modifier = Modifier.testTag(dest.testTag),
+                    )
+                  }
+                }
+              }
+            }
+          },
+        ) { innerPadding ->
+        NavHost(
+          navController = navController,
+          startDestination = Routes.HOME,
+          modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()),
+        ) {
+          val listPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+
+          composable(Routes.HOME) {
+            HomeScreen(
+              playlistCount = playlists.size,
+              favoritesCount = favoritesCount,
+              recentCount = recentCount,
+              mostPlayedCount = mostPlayedCount,
+              hasAudioPermission = hasAudioPermission,
+              onNavigate = navigateTo,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.SONGS) {
+            LibraryCategoryScreen(
+              categoryTitle = "Songs",
+              categorySubtitle =
+                "Local audio files across MP3, AAC, M4A, FLAC, WAV, OGG, and Opus will appear here once scanned.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.ALBUMS) {
+            LibraryCategoryScreen(
+              categoryTitle = "Albums",
+              categorySubtitle = "Browse local music grouped cleanly by album artwork and year.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.ARTISTS) {
+            LibraryCategoryScreen(
+              categoryTitle = "Artists",
+              categorySubtitle = "Browse tracks grouped by artist and composer metadata.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.GENRES) {
+            LibraryCategoryScreen(
+              categoryTitle = "Genres",
+              categorySubtitle = "Explore local songs categorized by genre tags.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.FOLDERS) {
+            LibraryCategoryScreen(
+              categoryTitle = "Folders",
+              categorySubtitle = "Browse music folders on internal storage and SD cards.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.PLAYLISTS) {
+            PlaylistsScreen(
+              playlists = playlists,
+              onCreatePlaylist = viewModel::createPlaylist,
+              onDeletePlaylist = viewModel::deletePlaylist,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.YOUTUBE_MUSIC) {
+            YouTubeMusicScreen(
+              targetUrl = pendingYouTubeUrl,
+              onConsumeTargetUrl = viewModel::consumePendingYouTubeUrl,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.FAVORITES) {
+            LibraryCategoryScreen(
+              categoryTitle = "Favorites",
+              categorySubtitle = "Tracks you mark as favorites will appear here.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.RECENTLY_PLAYED) {
+            LibraryCategoryScreen(
+              categoryTitle = "Recently Played",
+              categorySubtitle = "Your latest listening sessions will be logged here.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.MOST_PLAYED) {
+            LibraryCategoryScreen(
+              categoryTitle = "Most Played",
+              categorySubtitle = "Your most played songs will be ranked here automatically.",
+              sortOrder = preferences.sortOrder,
+              onSelectSort = viewModel::setSortOrder,
+              hasAudioPermission = hasAudioPermission,
+              onRequestAudioPermission = requestAudioPermission,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.SEARCH) {
+            SearchScreen(
+              query = searchQuery,
+              onQueryChange = viewModel::updateSearchQuery,
+              playlists = playlists,
+              onOpenPlaylists = { navigateTo(Routes.PLAYLISTS) },
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.QUEUE) { QueueScreen(contentPadding = listPadding) }
+
+          composable(Routes.EQUALIZER) {
+            EqualizerScreen(
+              preferences = preferences,
+              capabilities = diagnostics?.effectCapabilities,
+              onSelectPreset = viewModel::setEqPreset,
+              onBandChange = viewModel::setEqBandLevel,
+              onBassBoostChange = viewModel::setBassBoost,
+              onVirtualizerChange = viewModel::setVirtualizer,
+              onLoudnessChange = viewModel::setLoudnessGain,
+              onReset = viewModel::resetEqualizer,
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.SETTINGS) {
+            SettingsScreen(
+              preferences = preferences,
+              diagnostics = diagnostics,
+              hasAudioPermission = hasAudioPermission,
+              hasNotificationPermission = hasNotificationPermission,
+              onThemeModeChange = viewModel::setThemeMode,
+              onDynamicColorChange = viewModel::setDynamicColor,
+              onGaplessChange = viewModel::setGaplessEnabled,
+              onCrossfadeChange = viewModel::setCrossfadeSeconds,
+              onRequestAudioPermission = requestAudioPermission,
+              onRequestNotificationPermission = requestNotificationPermission,
+              onOpenAudioLab = { navigateTo(Routes.AUDIO_LAB) },
+              contentPadding = listPadding,
+            )
+          }
+
+          composable(Routes.AUDIO_LAB) {
+            AudioLabScreen(
+              uiState = audioLabState,
+              onSubmitQuery = viewModel::analyzeAudioQuery,
+              onClear = viewModel::clearAudioLab,
+              contentPadding = listPadding,
+            )
+          }
+        }
+      }
+      }
+    }
+
+    NowPlayingOverlay(
+      expandProgress = sheetProgress.value,
+      fullHeightPx = effectiveHeightPx,
+      isPlaying = isPlaying,
+      lyricsState = lyricsState,
+      lyricsEnabled = preferences.lyricsOverlayEnabled,
+      visualizerEnabled = preferences.visualizerOverlayEnabled,
+      sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
+      onDragDelta = dragSheetBy,
+      onDragEnd = settleSheet,
+      onDismiss = collapseSheet,
+      onToggleLyrics = viewModel::toggleLyricsOverlay,
+      onToggleVisualizer = viewModel::toggleVisualizerOverlay,
+      onStartSleepTimer = viewModel::startSleepTimer,
+      onCancelSleepTimer = viewModel::cancelSleepTimer,
+      onNavigateAndMinimize = { route ->
+        collapseSheet()
+        navigateTo(route)
+      },
+    )
+  }
+}

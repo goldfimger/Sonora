@@ -1,0 +1,6 @@
+{
+  "name": "Sonora",
+  "description": "Universal Android music player designed for AOSP, One UI, and custom ROMs with Media3 architecture, library categories, equalizer, and smart audio diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
