@@ -333,19 +333,29 @@ class SonoraPlaybackService : Service() {
 
   private suspend fun fetchArtworkBitmap(urlString: String): Bitmap? =
     withContext(Dispatchers.IO) {
-      if (!urlString.startsWith("https://")) return@withContext null
+      val normalized =
+        when {
+          urlString.startsWith("https://", ignoreCase = true) -> urlString
+          urlString.startsWith("http://", ignoreCase = true) -> "https://" + urlString.substring(7)
+          urlString.startsWith("//") -> "https:$urlString"
+          else -> return@withContext null
+        }
       runCatching {
         val connection =
-          (URL(urlString).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 5_000
-            readTimeout = 5_000
+          (URL(normalized).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            instanceFollowRedirects = true
+            setRequestProperty(
+              "User-Agent",
+              "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36",
+            )
             doInput = true
           }
         try {
           if (connection.responseCode !in 200..299) return@withContext null
           connection.inputStream.use { stream ->
             val raw = BitmapFactory.decodeStream(stream) ?: return@withContext null
-            // Keep notification bitmap lightweight for 3 GB RAM devices.
             val maxDim = 256
             if (raw.width > maxDim || raw.height > maxDim) {
               val ratio = maxDim.toFloat() / maxOf(raw.width, raw.height)

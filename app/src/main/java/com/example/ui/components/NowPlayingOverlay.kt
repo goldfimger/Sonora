@@ -65,10 +65,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +80,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -548,21 +551,21 @@ private fun BeatVisualizerOverlay(
   modifier: Modifier = Modifier,
 ) {
   if (!isPlaying) {
-    // Completely flat, motionless baseline while paused or idle
+    // Completely flat, motionless standby line while paused or idle
     Canvas(modifier = modifier) {
       val barCount = VISUALIZER_BAR_COUNT
-      val baselineY = size.height * 0.86f
-      val horizontalPad = size.width * 0.10f
+      val baselineY = size.height * 0.88f
+      val horizontalPad = size.width * 0.08f
       val usableWidth = size.width - horizontalPad * 2f
       val step = usableWidth / barCount
-      val barWidth = (step * 0.56f).coerceAtLeast(3f)
+      val barWidth = (step * 0.50f).coerceAtLeast(3f)
       val flatHeight = 3.dp.toPx()
 
       for (i in 0 until barCount) {
         val x = horizontalPad + i * step + (step - barWidth) / 2f
         val top = baselineY - flatHeight / 2f
         drawRoundRect(
-          color = primaryColor.copy(alpha = 0.36f),
+          color = primaryColor.copy(alpha = 0.34f),
           topLeft = Offset(x, top),
           size = Size(barWidth, flatHeight),
           cornerRadius = CornerRadius(flatHeight / 2f, flatHeight / 2f),
@@ -572,36 +575,100 @@ private fun BeatVisualizerOverlay(
     return
   }
 
-  val bars =
-    if (hasRealFft && fftBars.size == VISUALIZER_BAR_COUNT) {
-      fftBars
-    } else {
-      remember(positionMs / 100L) {
-        AudioVisualizerEngine.computeRhythmicEnvelope(positionMs, VISUALIZER_BAR_COUNT)
+  // Smooth 60fps physics state mimicking AOSP / LineageOS Pulse visualizer.
+  val displayedBars = remember { FloatArray(VISUALIZER_BAR_COUNT) { 0.04f } }
+  val latestFft by rememberUpdatedState(fftBars)
+  val latestHasRealFft by rememberUpdatedState(hasRealFft)
+  var frameTick by remember { mutableLongStateOf(0L) }
+
+  LaunchedEffect(Unit) {
+    var startNanos = -1L
+    while (true) {
+      withFrameNanos { nanos ->
+        if (startNanos < 0L) startNanos = nanos
+        val elapsedSec = (nanos - startNanos) / 1_000_000_000.0
+        val targets =
+          if (latestHasRealFft && latestFft.size == VISUALIZER_BAR_COUNT) {
+            latestFft
+          } else {
+            AudioVisualizerEngine.computeSmoothBeatWave(elapsedSec, VISUALIZER_BAR_COUNT)
+          }
+
+        // Fast attack on drum beats, silky gravity falloff like AOSP Pulse.
+        for (i in 0 until VISUALIZER_BAR_COUNT) {
+          val target = targets[i].coerceIn(0.03f, 1f)
+          val cur = displayedBars[i]
+          displayedBars[i] =
+            if (target > cur) cur + (target - cur) * 0.44f
+            else cur + (target - cur) * 0.11f
+        }
+        frameTick = nanos
       }
     }
+  }
 
   Canvas(modifier = modifier) {
+    // Reading frameTick triggers smooth per-frame draw without recomposing parent screens.
+    @Suppress("UNUSED_VARIABLE")
+    val tick = frameTick
+
     val barCount = VISUALIZER_BAR_COUNT
-    val baselineY = size.height * 0.86f
-    val maxBarHeight = size.height * 0.34f
-    val horizontalPad = size.width * 0.10f
+    val baselineY = size.height * 0.88f
+    val maxWaveHeight = size.height * 0.36f
+    val horizontalPad = size.width * 0.08f
     val usableWidth = size.width - horizontalPad * 2f
     val step = usableWidth / barCount
-    val barWidth = (step * 0.56f).coerceAtLeast(3f)
+    val barWidth = (step * 0.50f).coerceAtLeast(3f)
 
+    // Layer 1: Smooth translucent AOSP wave ribbon following beat peaks.
+    val wavePath = Path()
+    wavePath.moveTo(horizontalPad, baselineY)
     for (i in 0 until barCount) {
-      val level = bars.getOrElse(i) { 0.08f }.coerceIn(0.06f, 1f)
-      val barHeight = (maxBarHeight * level).coerceAtLeast(3.dp.toPx())
+      val cx = horizontalPad + i * step + step / 2f
+      val h = (maxWaveHeight * displayedBars[i]).coerceAtLeast(2f)
+      val py = baselineY - h
+      if (i == 0) {
+        wavePath.lineTo(cx, py)
+      } else {
+        val prevCx = horizontalPad + (i - 1) * step + step / 2f
+        val prevH = (maxWaveHeight * displayedBars[i - 1]).coerceAtLeast(2f)
+        val prevPy = baselineY - prevH
+        val midX = (prevCx + cx) / 2f
+        wavePath.cubicTo(midX, prevPy, midX, py, cx, py)
+      }
+    }
+    wavePath.lineTo(horizontalPad + usableWidth, baselineY)
+    wavePath.close()
+
+    drawPath(
+      path = wavePath,
+      brush =
+        Brush.verticalGradient(
+          colors =
+            listOf(
+              secondaryColor.copy(alpha = 0.36f),
+              primaryColor.copy(alpha = 0.16f),
+              Color.Transparent,
+            ),
+          startY = baselineY - maxWaveHeight,
+          endY = baselineY,
+        ),
+    )
+
+    // Layer 2: Crisp mirrored rounded capsule bars pulsing above the baseline.
+    for (i in 0 until barCount) {
+      val level = displayedBars[i].coerceIn(0.03f, 1f)
+      val barHeight = (maxWaveHeight * level).coerceAtLeast(3.dp.toPx())
       val x = horizontalPad + i * step + (step - barWidth) / 2f
       val top = baselineY - barHeight
 
-      val barColor =
-        if (i in (barCount / 2 - 2)..(barCount / 2 + 1)) secondaryColor.copy(alpha = 0.80f)
-        else primaryColor.copy(alpha = 0.72f)
+      val isCenter = i in (barCount / 2 - 3)..(barCount / 2 + 2)
+      val color =
+        if (isCenter) secondaryColor.copy(alpha = 0.86f)
+        else primaryColor.copy(alpha = 0.78f)
 
       drawRoundRect(
-        color = barColor,
+        color = color,
         topLeft = Offset(x, top),
         size = Size(barWidth, barHeight),
         cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),

@@ -111,24 +111,47 @@ fun TrackStageArtwork(
   LaunchedEffect(trackId, artworkUrl) {
     bitmap =
       when {
-        !artworkUrl.isNullOrBlank() && artworkUrl.startsWith("https://") -> {
-          withContext(Dispatchers.IO) {
-            runCatching {
-              val conn =
-                (URL(artworkUrl).openConnection() as HttpURLConnection).apply {
-                  connectTimeout = 5_000
-                  readTimeout = 5_000
-                  doInput = true
+        !artworkUrl.isNullOrBlank() -> {
+          val normalized =
+            when {
+              artworkUrl.startsWith("https://", ignoreCase = true) -> artworkUrl
+              artworkUrl.startsWith("http://", ignoreCase = true) -> "https://" + artworkUrl.substring(7)
+              artworkUrl.startsWith("//") -> "https:$artworkUrl"
+              else -> null
+            }
+          if (normalized != null) {
+            withContext(Dispatchers.IO) {
+              runCatching {
+                val conn =
+                  (URL(normalized).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7_000
+                    readTimeout = 7_000
+                    instanceFollowRedirects = true
+                    setRequestProperty(
+                      "User-Agent",
+                      "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36",
+                    )
+                    doInput = true
+                  }
+                try {
+                  if (conn.responseCode in 200..299) {
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    val maxDim = 512
+                    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                      sample *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                  } else null
+                } finally {
+                  conn.disconnect()
                 }
-              try {
-                if (conn.responseCode in 200..299) {
-                  conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                } else null
-              } finally {
-                conn.disconnect()
-              }
-            }.getOrNull()
-          }
+              }.getOrNull()
+            }
+          } else null
         }
         !trackId.isNullOrBlank() && !trackId.startsWith("ytm:") -> {
           TrackArtworkCache.loadLargeArtwork(trackId, maxSizePx = 512)

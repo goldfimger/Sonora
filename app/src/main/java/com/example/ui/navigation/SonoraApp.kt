@@ -155,7 +155,6 @@ fun SonoraApp(viewModel: SonoraViewModel) {
   val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
   val pendingYouTubeUrl by viewModel.pendingYouTubeUrl.collectAsStateWithLifecycle()
   val openYouTubeTabEvent by viewModel.openYouTubeTabEvent.collectAsStateWithLifecycle()
-  val ytSnapshot by viewModel.ytSnapshot.collectAsStateWithLifecycle()
   val favoritesCount by viewModel.favoritesCount.collectAsStateWithLifecycle()
   val recentCount by viewModel.recentCount.collectAsStateWithLifecycle()
   val mostPlayedCount by viewModel.mostPlayedCount.collectAsStateWithLifecycle()
@@ -356,10 +355,23 @@ fun SonoraApp(viewModel: SonoraViewModel) {
       currentRoute != Routes.SETTINGS
 
   val navigateTopLevel: (String) -> Unit = { route ->
-    navController.navigate(route) {
-      popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-      launchSingleTop = true
-      restoreState = true
+    if (savedNowPlayingOpen || isNowPlayingMounted) {
+      collapseSheet()
+    }
+    if (route == Routes.HOME) {
+      val popped = navController.popBackStack(Routes.HOME, inclusive = false)
+      if (!popped && currentRoute != Routes.HOME) {
+        navController.navigate(Routes.HOME) {
+          popUpTo(navController.graph.findStartDestination().id) { saveState = false }
+          launchSingleTop = true
+        }
+      }
+    } else {
+      navController.navigate(route) {
+        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+      }
     }
   }
 
@@ -495,16 +507,13 @@ fun SonoraApp(viewModel: SonoraViewModel) {
           Box(
             modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())
           ) {
-            // Persistent YouTube Music WebView host: NEVER destroyed when switching tabs!
+            // Persistent YouTube Music WebView host: hidden via View.INVISIBLE when inactive so
+            // Home tab taps are never intercepted and background audio continues seamlessly.
             if (hasVisitedYouTubeTab) {
               Box(
                 modifier =
                   Modifier.fillMaxSize()
                     .zIndex(if (isYtTabActive) 2f else 0f)
-                    .graphicsLayer {
-                      alpha = if (isYtTabActive) 1f else 0f
-                      translationX = if (isYtTabActive) 0f else -20_000f
-                    }
                     .then(
                       if (isYtTabActive) Modifier.windowInsetsPadding(WindowInsets.statusBars)
                       else Modifier
@@ -513,18 +522,16 @@ fun SonoraApp(viewModel: SonoraViewModel) {
               ) {
                 YouTubeMusicScreen(
                   isVisible = isYtTabActive,
-                  hasActiveYouTubeTrack = ytSnapshot.hasActiveMedia,
                   targetUrl = pendingYouTubeUrl,
                   onConsumeTargetUrl = viewModel::consumePendingYouTubeUrl,
                   onMediaUpdate = viewModel::onYouTubeMediaUpdate,
                   onRegisterController = viewModel::registerYouTubeController,
-                  onOpenNowPlaying = expandSheet,
                   contentPadding = listPadding,
                 )
               }
             }
 
-            // Standard NavHost sits above hidden WebView (opaque background avoids overdraw).
+            // Standard NavHost sits cleanly on top when YT Music is not the active tab.
             Box(
               modifier =
                 Modifier.fillMaxSize()

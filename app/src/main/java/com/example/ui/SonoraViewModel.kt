@@ -302,12 +302,10 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private fun syncVisualizerState() {
-    val shouldCapture =
-      visualizerDesired &&
-        _activeSource.value == PlaybackSource.LOCAL &&
-        _isPlaying.value &&
-        playerEngine.audioSessionId.value > 0
-    visualizerEngine.attach(playerEngine.audioSessionId.value, active = shouldCapture)
+    val shouldCapture = visualizerDesired && _isPlaying.value
+    val sessionId =
+      if (_activeSource.value == PlaybackSource.LOCAL) playerEngine.audioSessionId.value else 0
+    visualizerEngine.attach(sessionId, active = shouldCapture)
   }
 
   fun registerYouTubeController(controller: YouTubeRemoteController?) {
@@ -341,7 +339,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
           contentUri = "",
           lrcUri = null,
         )
-      _activeArtworkUrl.value = snapshot.artworkUrl
+      _activeArtworkUrl.value = snapshot.artworkUrl ?: _activeArtworkUrl.value
       _isPlaying.value = snapshot.isPlaying
       _playbackPositionMs.value = snapshot.positionMs
       _playbackDurationMs.value = snapshot.durationMs
