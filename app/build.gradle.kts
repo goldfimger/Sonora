@@ -64,11 +64,32 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { testTask ->
+        val robolectricDir = layout.buildDirectory.dir("robolectric-jars").get().asFile
+        testTask.dependsOn("prepareRobolectricOfflineJars")
+        testTask.systemProperty("robolectric.offline", "true")
+        testTask.systemProperty("robolectric.dependency.dir", robolectricDir.absolutePath)
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+val robolectricOfflineJars: Configuration by configurations.creating {
+  isCanBeResolved = true
+  isCanBeConsumed = false
+  isTransitive = false
+}
+
+tasks.register<Copy>("prepareRobolectricOfflineJars") {
+  from(robolectricOfflineJars)
+  into(layout.buildDirectory.dir("robolectric-jars"))
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -133,6 +154,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  robolectricOfflineJars("org.robolectric:android-all-instrumented:16-robolectric-13921718-i7")
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
