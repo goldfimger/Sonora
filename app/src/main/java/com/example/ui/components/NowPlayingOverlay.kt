@@ -1,15 +1,12 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -81,12 +79,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -104,6 +102,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.model.AudioTrack
 import com.example.ui.LyricsState
 import com.example.ui.SLEEP_TIMER_MAX_MINUTES
 import com.example.ui.SLEEP_TIMER_MIN_MINUTES
@@ -116,9 +115,15 @@ private val SLEEP_TIMER_PRESETS_MINUTES = listOf(15, 30, 45, 60, 90, 120)
 
 @Composable
 fun NowPlayingOverlay(
-  expandProgress: Float,
+  isMounted: Boolean,
+  expandProgressProvider: () -> Float,
   fullHeightPx: Float,
+  currentTrack: AudioTrack?,
   isPlaying: Boolean,
+  positionMs: Long,
+  durationMs: Long,
+  shuffleEnabled: Boolean,
+  repeatAll: Boolean,
   lyricsState: LyricsState,
   lyricsEnabled: Boolean,
   visualizerEnabled: Boolean,
@@ -126,35 +131,40 @@ fun NowPlayingOverlay(
   onDragDelta: (Float) -> Unit,
   onDragEnd: (Float) -> Unit,
   onDismiss: () -> Unit,
+  onTogglePlayPause: () -> Unit,
+  onSkipNext: () -> Unit,
+  onSkipPrevious: () -> Unit,
+  onSeekTo: (Long) -> Unit,
+  onToggleShuffle: () -> Unit,
+  onToggleRepeat: () -> Unit,
   onToggleLyrics: () -> Unit,
   onToggleVisualizer: () -> Unit,
   onStartSleepTimer: (Int) -> Unit,
   onCancelSleepTimer: () -> Unit,
   onNavigateAndMinimize: (String) -> Unit,
 ) {
-  val clampedProgress = expandProgress.coerceIn(0f, 1f)
-  BackHandler(enabled = clampedProgress > 0.15f, onBack = onDismiss)
-
-  if (clampedProgress <= 0.001f) return
+  BackHandler(enabled = isMounted, onBack = onDismiss)
+  if (!isMounted) return
 
   var showTimerDialog by remember { mutableStateOf(false) }
-  var seekPreview by remember { mutableFloatStateOf(0f) }
+  var isUserSeeking by remember { mutableStateOf(false) }
+  var seekSliderValue by remember { mutableFloatStateOf(0f) }
   val scrollState = rememberScrollState()
 
-  val currentProgress by rememberUpdatedState(clampedProgress)
+  val currentProvider by rememberUpdatedState(expandProgressProvider)
   val currentOnDragDelta by rememberUpdatedState(onDragDelta)
   val currentOnDragEnd by rememberUpdatedState(onDragEnd)
 
   val dragState = rememberDraggableState { delta -> currentOnDragDelta(delta) }
 
-  // NestedScroll bridges inner verticalScroll / lyrics LazyColumn with sheet drag-to-minimize.
+  // Lightweight nested scroll bridge so pulling down anywhere minimizes smoothly.
   val sheetNestedScroll = remember(scrollState) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source != NestedScrollSource.UserInput) return Offset.Zero
         val dy = available.y
         val draggingDownAtTop = dy > 0f && scrollState.value == 0
-        val sheetPartiallyOpen = currentProgress < 0.999f
+        val sheetPartiallyOpen = currentProvider() < 0.999f
         if (draggingDownAtTop || sheetPartiallyOpen) {
           currentOnDragDelta(dy)
           return Offset(0f, dy)
@@ -175,7 +185,7 @@ fun NowPlayingOverlay(
       }
 
       override suspend fun onPreFling(available: Velocity): Velocity {
-        if (currentProgress < 0.999f) {
+        if (currentProvider() < 0.999f) {
           currentOnDragEnd(available.y)
           return available
         }
@@ -183,7 +193,7 @@ fun NowPlayingOverlay(
       }
 
       override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        if (currentProgress < 0.999f) {
+        if (currentProvider() < 0.999f) {
           currentOnDragEnd(available.y)
           return available
         }
@@ -192,28 +202,28 @@ fun NowPlayingOverlay(
     }
   }
 
-  val sheetScale = 0.88f + (0.12f * clampedProgress)
-  val cornerRadiusDp = ((1f - clampedProgress) * 28f).dp
-  val scrimAlpha = clampedProgress * 0.55f
-  val contentAlpha = (clampedProgress * 2.8f).coerceIn(0f, 1f)
   val density = LocalDensity.current
   val safeHeightPx = if (fullHeightPx > 1f) fullHeightPx else with(density) { 800.dp.toPx() }
+  val sliderProgress =
+    if (isUserSeeking) seekSliderValue
+    else if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    else 0f
 
+  // Pure GPU-layer animation: zero recomposition and zero outline-clip churn per frame.
   Box(
     modifier =
-      Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha))
+      Modifier.fillMaxSize().drawBehind {
+        val alpha = currentProvider().coerceIn(0f, 1f) * 0.45f
+        if (alpha > 0f) drawRect(Color.Black, alpha = alpha)
+      }
   ) {
     Surface(
       modifier =
         Modifier.fillMaxSize()
           .graphicsLayer {
-            translationY = (1f - clampedProgress) * safeHeightPx
-            scaleX = sheetScale
-            scaleY = sheetScale
-            transformOrigin = TransformOrigin(0.5f, 1f)
-            alpha = contentAlpha
+            val p = currentProvider().coerceIn(0f, 1f)
+            translationY = (1f - p) * safeHeightPx
           }
-          .clip(RoundedCornerShape(topStart = cornerRadiusDp, topEnd = cornerRadiusDp))
           .nestedScroll(sheetNestedScroll)
           .draggable(
             orientation = Orientation.Vertical,
@@ -269,14 +279,13 @@ fun NowPlayingOverlay(
             // Group 1: 3-layer Artwork -> Beat Visualizer -> Synced Lyrics
             Box(
               modifier =
-                Modifier.widthIn(max = 390.dp)
+                Modifier.widthIn(max = 380.dp)
                   .fillMaxWidth(0.90f)
                   .aspectRatio(1f)
                   .clip(RoundedCornerShape(28.dp))
                   .testTag("now_playing_artwork_stage"),
               contentAlignment = Alignment.Center,
             ) {
-              // Layer 1: Album artwork
               Image(
                 painter = painterResource(id = R.drawable.img_album_placeholder),
                 contentDescription = stringResource(R.string.cd_album_art),
@@ -284,13 +293,7 @@ fun NowPlayingOverlay(
                 modifier = Modifier.fillMaxSize(),
               )
 
-              // Layer 2: Beat visualizer (flat baseline when idle, animated only while playing)
-              androidx.compose.animation.AnimatedVisibility(
-                visible = visualizerEnabled,
-                enter = fadeIn(tween(240)),
-                exit = fadeOut(tween(200)),
-                modifier = Modifier.fillMaxSize(),
-              ) {
+              if (visualizerEnabled) {
                 BeatVisualizerOverlay(
                   isPlaying = isPlaying,
                   primaryColor = MaterialTheme.colorScheme.primary,
@@ -299,13 +302,7 @@ fun NowPlayingOverlay(
                 )
               }
 
-              // Layer 3: Synchronized auto-scrolling lyrics overlay (hidden when no lyrics)
-              androidx.compose.animation.AnimatedVisibility(
-                visible = lyricsEnabled && lyricsState.lines.isNotEmpty(),
-                enter = fadeIn(tween(240)),
-                exit = fadeOut(tween(200)),
-                modifier = Modifier.fillMaxSize(),
-              ) {
+              if (lyricsEnabled && lyricsState.lines.isNotEmpty()) {
                 ArtworkLyricsOverlay(
                   lyricsState = lyricsState,
                   modifier = Modifier.fillMaxSize().testTag("now_playing_lyrics_overlay"),
@@ -325,14 +322,16 @@ fun NowPlayingOverlay(
               ) {
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = stringResource(R.string.mini_player_idle_title),
+                    text = currentTrack?.title ?: stringResource(R.string.mini_player_idle_title),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = stringResource(R.string.mini_player_idle_subtitle),
+                    text =
+                      if (currentTrack != null) "${currentTrack.folderName} · ${currentTrack.extension}"
+                      else stringResource(R.string.mini_player_idle_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -352,22 +351,34 @@ fun NowPlayingOverlay(
 
               Column(modifier = Modifier.fillMaxWidth()) {
                 Slider(
-                  value = seekPreview,
-                  onValueChange = { seekPreview = it },
-                  enabled = false,
+                  value = sliderProgress,
+                  onValueChange = {
+                    isUserSeeking = true
+                    seekSliderValue = it
+                  },
+                  onValueChangeFinished = {
+                    if (durationMs > 0L) {
+                      onSeekTo((seekSliderValue * durationMs).toLong())
+                    }
+                    isUserSeeking = false
+                  },
+                  enabled = currentTrack != null && durationMs > 0L,
                   modifier = Modifier.fillMaxWidth().testTag("now_playing_seek_slider"),
                 )
                 Row(
                   modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                   horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                  val displayPos =
+                    if (isUserSeeking && durationMs > 0L) (seekSliderValue * durationMs).toLong()
+                    else positionMs
                   Text(
-                    "00:00",
+                    formatTrackDuration(displayPos),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                   Text(
-                    "00:00",
+                    formatTrackDuration(durationMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -382,18 +393,20 @@ fun NowPlayingOverlay(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               IconButton(
-                onClick = {},
-                enabled = false,
+                onClick = onToggleShuffle,
                 modifier = Modifier.testTag("now_playing_shuffle_button"),
               ) {
                 Icon(
                   Icons.Outlined.Shuffle,
                   contentDescription = stringResource(R.string.cd_shuffle),
+                  tint =
+                    if (shuffleEnabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
               IconButton(
-                onClick = {},
-                enabled = false,
+                onClick = onSkipPrevious,
+                enabled = currentTrack != null,
                 modifier = Modifier.testTag("now_playing_prev_button"),
               ) {
                 Icon(
@@ -403,7 +416,10 @@ fun NowPlayingOverlay(
                 )
               }
               FilledIconButton(
-                onClick = { onNavigateAndMinimize(Routes.SONGS) },
+                onClick = {
+                  if (currentTrack != null) onTogglePlayPause()
+                  else onNavigateAndMinimize(Routes.FOLDERS)
+                },
                 shape = CircleShape,
                 colors =
                   IconButtonDefaults.filledIconButtonColors(
@@ -413,14 +429,14 @@ fun NowPlayingOverlay(
                 modifier = Modifier.size(68.dp).testTag("now_playing_play_button"),
               ) {
                 Icon(
-                  Icons.Filled.PlayArrow,
+                  imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                   contentDescription = stringResource(R.string.cd_play_pause),
                   modifier = Modifier.size(34.dp),
                 )
               }
               IconButton(
-                onClick = {},
-                enabled = false,
+                onClick = onSkipNext,
+                enabled = currentTrack != null,
                 modifier = Modifier.testTag("now_playing_next_button"),
               ) {
                 Icon(
@@ -430,13 +446,15 @@ fun NowPlayingOverlay(
                 )
               }
               IconButton(
-                onClick = {},
-                enabled = false,
+                onClick = onToggleRepeat,
                 modifier = Modifier.testTag("now_playing_repeat_button"),
               ) {
                 Icon(
                   Icons.Outlined.Repeat,
                   contentDescription = stringResource(R.string.cd_repeat),
+                  tint =
+                    if (repeatAll) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
             }
@@ -518,21 +536,21 @@ private fun BeatVisualizerOverlay(
   modifier: Modifier = Modifier,
 ) {
   if (!isPlaying) {
-    // Standby flat baseline when nothing is playing (zero idle bouncing or glow)
+    // Lightweight flat standby line when paused / idle (zero animation overhead)
     Canvas(modifier = modifier) {
-      val barCount = 28
+      val barCount = 18
       val baselineY = size.height * 0.86f
-      val horizontalPad = size.width * 0.08f
+      val horizontalPad = size.width * 0.10f
       val usableWidth = size.width - horizontalPad * 2f
       val step = usableWidth / barCount
-      val barWidth = (step * 0.54f).coerceAtLeast(3f)
+      val barWidth = (step * 0.56f).coerceAtLeast(3f)
       val flatHeight = 3.dp.toPx()
 
       for (i in 0 until barCount) {
         val x = horizontalPad + i * step + (step - barWidth) / 2f
         val top = baselineY - flatHeight / 2f
         drawRoundRect(
-          color = primaryColor.copy(alpha = 0.34f),
+          color = primaryColor.copy(alpha = 0.36f),
           topLeft = Offset(x, top),
           size = Size(barWidth, flatHeight),
           cornerRadius = CornerRadius(flatHeight / 2f, flatHeight / 2f),
@@ -556,44 +574,27 @@ private fun BeatVisualizerOverlay(
     )
 
   Canvas(modifier = modifier) {
-    val barCount = 28
+    val barCount = 18
     val centerY = size.height * 0.56f
-    val maxBarHeight = size.height * 0.42f
-    val horizontalPad = size.width * 0.08f
+    val maxBarHeight = size.height * 0.38f
+    val horizontalPad = size.width * 0.10f
     val usableWidth = size.width - horizontalPad * 2f
     val step = usableWidth / barCount
-    val barWidth = (step * 0.54f).coerceAtLeast(3f)
-
-    // Subtle radial beat aura behind bars while actively playing
-    val pulse = (0.5f + 0.5f * sin(phase * 2f))
-    drawCircle(
-      brush =
-        Brush.radialGradient(
-          colors =
-            listOf(
-              primaryColor.copy(alpha = 0.28f * pulse + 0.12f),
-              Color.Transparent,
-            ),
-          center = Offset(size.width / 2f, centerY),
-          radius = size.minDimension * (0.38f + 0.06f * pulse),
-        ),
-      radius = size.minDimension * 0.45f,
-      center = Offset(size.width / 2f, centerY),
-    )
+    val barWidth = (step * 0.56f).coerceAtLeast(3f)
 
     for (i in 0 until barCount) {
       val normalizedPos = (i - barCount / 2f) / (barCount / 2f)
-      val envelope = 1f - abs(normalizedPos) * 0.55f
-      val waveA = abs(sin(phase + i * 0.42f))
-      val waveB = abs(sin(phase * 1.6f - i * 0.27f))
-      val level = ((waveA * 0.6f + waveB * 0.4f) * envelope).coerceIn(0.12f, 1f)
+      val envelope = 1f - abs(normalizedPos) * 0.50f
+      val waveA = abs(sin(phase + i * 0.52f))
+      val waveB = abs(sin(phase * 1.5f - i * 0.32f))
+      val level = ((waveA * 0.6f + waveB * 0.4f) * envelope).coerceIn(0.14f, 1f)
       val barHeight = maxBarHeight * level
       val x = horizontalPad + i * step + (step - barWidth) / 2f
       val top = centerY - barHeight / 2f
 
       val barColor =
-        if (i % 5 == 0) secondaryColor.copy(alpha = 0.72f)
-        else primaryColor.copy(alpha = 0.68f)
+        if (i % 4 == 0) secondaryColor.copy(alpha = 0.72f)
+        else primaryColor.copy(alpha = 0.70f)
 
       drawRoundRect(
         color = barColor,
@@ -811,6 +812,11 @@ fun formatCountdown(totalSeconds: Long): String {
   val seconds = safe % 60L
   return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
   else "%02d:%02d".format(minutes, seconds)
+}
+
+fun formatTrackDuration(durationMs: Long): String {
+  if (durationMs <= 0L) return "00:00"
+  return formatCountdown(durationMs / 1000L)
 }
 
 private fun formatMinutesLabel(minutes: Int): String {

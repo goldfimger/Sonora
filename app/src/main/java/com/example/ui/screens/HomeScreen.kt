@@ -58,11 +58,12 @@ private data class LibraryTile(
 
 @Composable
 fun HomeScreen(
+  trackCount: Int,
+  folderCount: Int,
   playlistCount: Int,
   favoritesCount: Int,
   recentCount: Int,
   mostPlayedCount: Int,
-  hasAudioPermission: Boolean,
   onNavigate: (String) -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -70,7 +71,7 @@ fun HomeScreen(
     listOf(
       LibraryTile(
         title = "Songs",
-        subtitle = if (hasAudioPermission) "All tracks" else "Grant access",
+        subtitle = if (trackCount > 0) "$trackCount songs" else "Pick SAF folder",
         icon = Icons.Outlined.MusicNote,
         route = Routes.SONGS,
         testTag = "home_tile_songs",
@@ -79,7 +80,13 @@ fun HomeScreen(
       LibraryTile("Albums", "By album", Icons.Outlined.Album, Routes.ALBUMS, "home_tile_albums"),
       LibraryTile("Artists", "By artist", Icons.Outlined.Person, Routes.ARTISTS, "home_tile_artists"),
       LibraryTile("Genres", "By genre", Icons.Outlined.Category, Routes.GENRES, "home_tile_genres"),
-      LibraryTile("Folders", "Internal & SD", Icons.Outlined.Folder, Routes.FOLDERS, "home_tile_folders"),
+      LibraryTile(
+        title = "Folders",
+        subtitle = if (folderCount > 0) "$folderCount audio folders" else "Browse via SAF",
+        icon = Icons.Outlined.Folder,
+        route = Routes.FOLDERS,
+        testTag = "home_tile_folders",
+      ),
       LibraryTile(
         title = "Playlists",
         subtitle = "$playlistCount saved",

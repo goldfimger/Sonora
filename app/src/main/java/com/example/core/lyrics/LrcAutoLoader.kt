@@ -46,4 +46,18 @@ object LrcAutoLoader {
     if (lines.isEmpty()) return null
     return AutoLoadedLyrics(fileName = lrcFile.name, lines = lines)
   }
+
+  fun loadForContentUri(context: android.content.Context, lrcUriString: String?): AutoLoadedLyrics? {
+    if (lrcUriString.isNullOrBlank()) return null
+    val uri = runCatching { android.net.Uri.parse(lrcUriString) }.getOrNull() ?: return null
+    val content =
+      runCatching {
+          context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }
+        .getOrNull() ?: return null
+    val lines = LrcParser.parse(content)
+    if (lines.isEmpty()) return null
+    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "lyrics.lrc"
+    return AutoLoadedLyrics(fileName = name, lines = lines)
+  }
 }

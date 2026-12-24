@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AudioSortOrder
 import com.example.domain.model.EqPreset
@@ -30,6 +31,7 @@ data class UserPreferences(
   val crossfadeSeconds: Int = 0,
   val lyricsOverlayEnabled: Boolean = true,
   val visualizerOverlayEnabled: Boolean = true,
+  val safFolderUris: Set<String> = emptySet(),
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -46,6 +48,7 @@ class UserPreferencesRepository(private val context: Context) {
     val CROSSFADE_SEC = intPreferencesKey("crossfade_seconds")
     val LYRICS_OVERLAY = booleanPreferencesKey("lyrics_overlay_enabled")
     val VISUALIZER_OVERLAY = booleanPreferencesKey("visualizer_overlay_enabled")
+    val SAF_FOLDER_URIS = stringSetPreferencesKey("saf_folder_uris")
   }
 
   val preferencesFlow: Flow<UserPreferences> =
@@ -78,6 +81,7 @@ class UserPreferencesRepository(private val context: Context) {
         crossfadeSeconds = (prefs[Keys.CROSSFADE_SEC] ?: 0).coerceIn(0, 12),
         lyricsOverlayEnabled = prefs[Keys.LYRICS_OVERLAY] ?: true,
         visualizerOverlayEnabled = prefs[Keys.VISUALIZER_OVERLAY] ?: true,
+        safFolderUris = prefs[Keys.SAF_FOLDER_URIS] ?: emptySet(),
       )
     }
 
@@ -153,5 +157,21 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setVisualizerOverlayEnabled(enabled: Boolean) {
     context.sonoraDataStore.edit { it[Keys.VISUALIZER_OVERLAY] = enabled }
+  }
+
+  suspend fun addSafFolderUri(uri: String) {
+    context.sonoraDataStore.edit { prefs ->
+      val updated = (prefs[Keys.SAF_FOLDER_URIS] ?: emptySet()).toMutableSet()
+      updated.add(uri)
+      prefs[Keys.SAF_FOLDER_URIS] = updated
+    }
+  }
+
+  suspend fun removeSafFolderUri(uri: String) {
+    context.sonoraDataStore.edit { prefs ->
+      val updated = (prefs[Keys.SAF_FOLDER_URIS] ?: emptySet()).toMutableSet()
+      updated.remove(uri)
+      prefs[Keys.SAF_FOLDER_URIS] = updated
+    }
   }
 }

@@ -55,3 +55,30 @@ data class DeviceDiagnostics(
 )
 
 data class LrcLine(val timestampMs: Long, val text: String)
+
+data class AudioTrack(
+  val id: String,
+  val title: String,
+  val artist: String,
+  val album: String,
+  val durationMs: Long,
+  val sizeBytes: Long,
+  val folderId: String,
+  val folderName: String,
+  val extension: String,
+  val mimeType: String,
+  val contentUri: String,
+  val lrcUri: String? = null,
+)
+
+data class AudioFolder(
+  val id: String,
+  val name: String,
+  val relativePath: String,
+  val treeUri: String,
+  val tracks: List<AudioTrack>,
+) {
+  val trackCount: Int
+    get() = tracks.size
+}
+

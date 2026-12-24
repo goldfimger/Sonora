@@ -1,19 +1,25 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.audio.SonoraPlayerEngine
 import com.example.core.compat.DeviceCompat
 import com.example.core.lyrics.LrcAutoLoader
 import com.example.core.preferences.UserPreferences
 import com.example.core.preferences.UserPreferencesRepository
+import com.example.core.storage.SafAudioScanner
 import com.example.data.ai.AudioDiagnosticsRepository
 import com.example.data.local.LibraryRepository
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.SonoraDatabase
 import com.example.data.youtube.YouTubeMusicHelper
+import com.example.domain.model.AudioFolder
 import com.example.domain.model.AudioSortOrder
+import com.example.domain.model.AudioTrack
 import com.example.domain.model.DeviceDiagnostics
 import com.example.domain.model.EqPreset
 import com.example.domain.model.LrcLine
@@ -27,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -62,6 +69,14 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
   private val db = SonoraDatabase.getInstance(application)
   private val libraryRepo = LibraryRepository(db.musicLibraryDao())
   private val aiRepo = AudioDiagnosticsRepository()
+
+  private val playerEngine =
+    SonoraPlayerEngine(
+      context = application,
+      scope = viewModelScope,
+      onTrackChanged = { track -> loadLyricsForSafUri(track?.lrcUri) },
+      onPositionChanged = { posMs -> syncActiveLyricLine(posMs) },
+    )
 
   val preferences: StateFlow<UserPreferences> =
     prefsRepo.preferencesFlow.stateIn(
@@ -104,6 +119,26 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = 0,
       )
 
+  val currentTrack: StateFlow<AudioTrack?> = playerEngine.currentTrack
+  val playbackQueue: StateFlow<List<AudioTrack>> = playerEngine.queue
+  val isPlaying: StateFlow<Boolean> = playerEngine.isPlaying
+  val playbackPositionMs: StateFlow<Long> = playerEngine.positionMs
+  val playbackDurationMs: StateFlow<Long> = playerEngine.durationMs
+  val shuffleEnabled: StateFlow<Boolean> = playerEngine.shuffleEnabled
+  val repeatAll: StateFlow<Boolean> = playerEngine.repeatAll
+
+  private val _safFolders = MutableStateFlow<List<AudioFolder>>(emptyList())
+  val safFolders: StateFlow<List<AudioFolder>> = _safFolders.asStateFlow()
+
+  private val _allTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
+  val allTracks: StateFlow<List<AudioTrack>> = _allTracks.asStateFlow()
+
+  private val _isScanningSaf = MutableStateFlow(false)
+  val isScanningSaf: StateFlow<Boolean> = _isScanningSaf.asStateFlow()
+
+  private val _safMessage = MutableStateFlow<String?>(null)
+  val safMessage: StateFlow<String?> = _safMessage.asStateFlow()
+
   private val _diagnostics = MutableStateFlow<DeviceDiagnostics?>(null)
   val diagnostics: StateFlow<DeviceDiagnostics?> = _diagnostics.asStateFlow()
 
@@ -126,12 +161,6 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
   private val _lyricsState = MutableStateFlow(LyricsState())
   val lyricsState: StateFlow<LyricsState> = _lyricsState.asStateFlow()
 
-  private val _playbackPositionMs = MutableStateFlow(0L)
-  val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
-
-  private val _isPlaying = MutableStateFlow(false)
-  val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
-
   private val _sleepTimerRemainingSeconds = MutableStateFlow<Long?>(null)
   val sleepTimerRemainingSeconds: StateFlow<Long?> = _sleepTimerRemainingSeconds.asStateFlow()
 
@@ -143,10 +172,100 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
   private var activeAiJob: Job? = null
   private var sleepTimerJob: Job? = null
+  private var safScanJob: Job? = null
 
   init {
     refreshDiagnostics()
+    observeSavedSafFolders()
   }
+
+  private fun observeSavedSafFolders() {
+    viewModelScope.launch {
+      prefsRepo.preferencesFlow
+        .map { it.safFolderUris }
+        .distinctUntilChanged()
+        .collect { uris ->
+          if (uris.isEmpty()) {
+            _safFolders.value = emptyList()
+            _allTracks.value = emptyList()
+          } else {
+            rescanSafFolders(uris)
+          }
+        }
+    }
+  }
+
+  fun addSafFolder(treeUri: Uri) {
+    val ctx = getApplication<Application>()
+    runCatching {
+      ctx.contentResolver.takePersistableUriPermission(
+        treeUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+      )
+    }
+    viewModelScope.launch {
+      prefsRepo.addSafFolderUri(treeUri.toString())
+    }
+  }
+
+  fun removeSafFolder(treeUriString: String) {
+    val ctx = getApplication<Application>()
+    runCatching {
+      ctx.contentResolver.releasePersistableUriPermission(
+        Uri.parse(treeUriString),
+        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+      )
+    }
+    viewModelScope.launch {
+      prefsRepo.removeSafFolderUri(treeUriString)
+    }
+  }
+
+  fun rescanSafFolders(uris: Set<String> = preferences.value.safFolderUris) {
+    if (uris.isEmpty()) {
+      _safFolders.value = emptyList()
+      _allTracks.value = emptyList()
+      _safMessage.value = null
+      return
+    }
+    safScanJob?.cancel()
+    safScanJob =
+      viewModelScope.launch {
+        _isScanningSaf.value = true
+        _safMessage.value = null
+        val result =
+          withContext(Dispatchers.IO) {
+            SafAudioScanner.scanTrees(getApplication(), uris)
+          }
+        _safFolders.value = result.folders
+        _allTracks.value = result.tracks
+        _isScanningSaf.value = false
+        if (result.folders.isEmpty()) {
+          _safMessage.value =
+            if (result.skippedUris.isNotEmpty()) {
+              "Izin folder kedaluwarsa. Pilih ulang folder musik."
+            } else {
+              "Tidak ditemukan file audio di folder yang dipilih."
+            }
+        }
+      }
+  }
+
+  fun playTrack(track: AudioTrack, contextList: List<AudioTrack> = _allTracks.value) {
+    playerEngine.playTrack(track, contextList)
+  }
+
+  fun togglePlayPause() = playerEngine.togglePlayPause()
+
+  fun seekTo(positionMs: Long) = playerEngine.seekTo(positionMs)
+
+  fun skipNext() = playerEngine.skipNext(autoAdvance = false)
+
+  fun skipPrevious() = playerEngine.skipPrevious()
+
+  fun toggleShuffle() = playerEngine.toggleShuffle()
+
+  fun toggleRepeatAll() = playerEngine.toggleRepeatAll()
 
   fun refreshPermissions() {
     val ctx = getApplication<Application>()
@@ -232,7 +351,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
           _sleepTimerRemainingSeconds.value = remaining
         }
         _sleepTimerRemainingSeconds.value = null
-        _isPlaying.value = false
+        playerEngine.pause()
         _sleepTimerFinishedMessage.value = "Sleep timer selesai — pemutaran dihentikan."
       }
   }
@@ -248,7 +367,10 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun updatePlaybackPosition(positionMs: Long) {
-    _playbackPositionMs.value = positionMs.coerceAtLeast(0L)
+    playerEngine.seekTo(positionMs)
+  }
+
+  private fun syncActiveLyricLine(positionMs: Long) {
     val lines = _lyricsState.value.lines
     if (lines.isNotEmpty()) {
       val activeIdx = lines.indexOfLast { it.timestampMs <= positionMs }
@@ -285,6 +407,31 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     _openYouTubeTabEvent.value = false
   }
 
+  private fun loadLyricsForSafUri(lrcUriString: String?) {
+    if (lrcUriString.isNullOrBlank()) {
+      _lyricsState.value = LyricsState()
+      return
+    }
+    viewModelScope.launch {
+      val autoLoaded =
+        withContext(Dispatchers.IO) {
+          LrcAutoLoader.loadForContentUri(getApplication(), lrcUriString)
+        }
+      _lyricsState.value =
+        if (autoLoaded != null) {
+          val activeIdx =
+            autoLoaded.lines.indexOfLast { it.timestampMs <= playbackPositionMs.value }
+          LyricsState(
+            sourceTitle = autoLoaded.fileName,
+            lines = autoLoaded.lines,
+            activeLineIndex = activeIdx,
+          )
+        } else {
+          LyricsState()
+        }
+    }
+  }
+
   /** Automatically resolves matching `<songName>.lrc` inside the track's directory. */
   fun loadLyricsForAudioPath(audioFilePath: String?) {
     viewModelScope.launch {
@@ -293,7 +440,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
       _lyricsState.value =
         if (autoLoaded != null) {
           val activeIdx =
-            autoLoaded.lines.indexOfLast { it.timestampMs <= _playbackPositionMs.value }
+            autoLoaded.lines.indexOfLast { it.timestampMs <= playbackPositionMs.value }
           LyricsState(
             sourceTitle = autoLoaded.fileName,
             lines = autoLoaded.lines,
@@ -372,5 +519,10 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
   fun clearAudioLab() {
     activeAiJob?.cancel()
     _audioLabState.value = AudioLabUiState.Idle
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    playerEngine.release()
   }
 }

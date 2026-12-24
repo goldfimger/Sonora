@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +24,10 @@ class MainActivity : ComponentActivity() {
     configureAppCheck(this, intent)
     handleShareIntent(intent)
 
+    window.setFlags(
+      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+    )
     enableEdgeToEdge()
     setContent {
       val prefs by viewModel.preferences.collectAsStateWithLifecycle()

@@ -7,6 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -53,8 +56,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -73,13 +74,17 @@ import com.example.ui.components.NowPlayingOverlay
 import com.example.ui.components.SonoraTopBar
 import com.example.ui.screens.AudioLabScreen
 import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.FoldersScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryCategoryScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.QueueScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SongsScreen
 import com.example.ui.screens.YouTubeMusicScreen
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 private data class TopLevelDestination(
   val route: String,
@@ -130,6 +135,17 @@ fun SonoraApp(viewModel: SonoraViewModel) {
 
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
   val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+  val safFolders by viewModel.safFolders.collectAsStateWithLifecycle()
+  val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+  val isScanningSaf by viewModel.isScanningSaf.collectAsStateWithLifecycle()
+  val safMessage by viewModel.safMessage.collectAsStateWithLifecycle()
+  val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+  val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
+  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+  val positionMs by viewModel.playbackPositionMs.collectAsStateWithLifecycle()
+  val durationMs by viewModel.playbackDurationMs.collectAsStateWithLifecycle()
+  val shuffleEnabled by viewModel.shuffleEnabled.collectAsStateWithLifecycle()
+  val repeatAll by viewModel.repeatAll.collectAsStateWithLifecycle()
   val pendingYouTubeUrl by viewModel.pendingYouTubeUrl.collectAsStateWithLifecycle()
   val openYouTubeTabEvent by viewModel.openYouTubeTabEvent.collectAsStateWithLifecycle()
   val favoritesCount by viewModel.favoritesCount.collectAsStateWithLifecycle()
@@ -140,7 +156,6 @@ fun SonoraApp(viewModel: SonoraViewModel) {
   val hasNotificationPermission by viewModel.hasNotificationPermission.collectAsStateWithLifecycle()
   val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
   val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
-  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
   val sleepTimerRemainingSeconds by
     viewModel.sleepTimerRemainingSeconds.collectAsStateWithLifecycle()
   val sleepTimerFinishedMessage by
@@ -148,7 +163,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
   val audioLabState by viewModel.audioLabState.collectAsStateWithLifecycle()
 
   var savedNowPlayingOpen by rememberSaveable { mutableStateOf(false) }
+  var isNowPlayingMounted by rememberSaveable { mutableStateOf(savedNowPlayingOpen) }
   val sheetProgress = remember { Animatable(if (savedNowPlayingOpen) 1f else 0f) }
+  val progressProvider = remember { { sheetProgress.value } }
   val scope = rememberCoroutineScope()
   val density = LocalDensity.current
   var containerHeightPx by remember { mutableFloatStateOf(0f) }
@@ -158,10 +175,11 @@ fun SonoraApp(viewModel: SonoraViewModel) {
 
   val expandSheet: () -> Unit = {
     savedNowPlayingOpen = true
+    isNowPlayingMounted = true
     scope.launch {
       sheetProgress.animateTo(
         targetValue = 1f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMedium),
       )
     }
   }
@@ -170,11 +188,15 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     scope.launch {
       sheetProgress.animateTo(
         targetValue = 0f,
-        animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMedium),
       )
+      if (!savedNowPlayingOpen) {
+        isNowPlayingMounted = false
+      }
     }
   }
   val dragSheetBy: (Float) -> Unit = { deltaYPx ->
+    if (!isNowPlayingMounted) isNowPlayingMounted = true
     val next = (sheetProgress.value - deltaYPx / effectiveHeightPx).coerceIn(0f, 1f)
     scope.launch(start = CoroutineStart.UNDISPATCHED) { sheetProgress.snapTo(next) }
   }
@@ -189,16 +211,18 @@ fun SonoraApp(viewModel: SonoraViewModel) {
         else -> sheetProgress.value >= 0.28f
       }
     savedNowPlayingOpen = shouldExpand
+    if (shouldExpand) isNowPlayingMounted = true
     val target = if (shouldExpand) 1f else 0f
     val initialVelNormalized = -velocityYPxPerSec / effectiveHeightPx
     scope.launch {
       sheetProgress.animateTo(
         targetValue = target,
         initialVelocity = initialVelNormalized,
-        animationSpec =
-          if (shouldExpand) spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-          else spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium),
       )
+      if (!shouldExpand && !savedNowPlayingOpen) {
+        isNowPlayingMounted = false
+      }
     }
   }
 
@@ -210,6 +234,12 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     }
   }
 
+  val safFolderPickerLauncher =
+    rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocumentTree()) { uri ->
+      if (uri != null) {
+        viewModel.addSafFolder(uri)
+      }
+    }
   val audioPermissionLauncher =
     rememberLauncherForActivityResult(contract = ActivityResultContracts.RequestPermission()) {
       viewModel.refreshPermissions()
@@ -230,6 +260,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
+  val pickSafFolder: () -> Unit = { safFolderPickerLauncher.launch(null) }
   val requestAudioPermission: () -> Unit = {
     audioPermissionLauncher.launch(DeviceCompat.requiredAudioPermission())
   }
@@ -241,7 +272,6 @@ fun SonoraApp(viewModel: SonoraViewModel) {
 
   val topLevelRoutes = TOP_LEVEL_DESTINATIONS.map { it.route }.toSet()
   val isTopLevel = currentRoute in topLevelRoutes
-  // Hide navigation tabs in Settings; during Now Playing the sheet cleanly covers the entire screen.
   val showNavTabs = currentRoute != Routes.SETTINGS
   val showMiniPlayer =
     currentRoute != Routes.AUDIO_LAB &&
@@ -274,16 +304,18 @@ fun SonoraApp(viewModel: SonoraViewModel) {
   val (screenTitle, screenSubtitle) =
     when (currentRoute) {
       Routes.HOME -> stringResource(R.string.app_name) to null
-      Routes.SONGS -> stringResource(R.string.nav_library) to "All local audio tracks"
+      Routes.SONGS -> stringResource(R.string.nav_library) to "${allTracks.size} lagu"
       Routes.ALBUMS -> stringResource(R.string.nav_albums) to "Grouped by album"
       Routes.ARTISTS -> stringResource(R.string.nav_artists) to "Grouped by artist"
       Routes.GENRES -> stringResource(R.string.nav_genres) to "Browse music genres"
-      Routes.FOLDERS -> stringResource(R.string.nav_folders) to "Internal storage & SD card"
+      Routes.FOLDERS ->
+        stringResource(R.string.nav_folders) to
+          if (safFolders.isNotEmpty()) "${safFolders.size} folder audio" else "SAF audio folders"
       Routes.PLAYLISTS -> stringResource(R.string.nav_playlists) to "Saved collections"
       Routes.FAVORITES -> stringResource(R.string.nav_favorites) to "Saved favorite tracks"
       Routes.RECENTLY_PLAYED -> stringResource(R.string.nav_recent) to "Listening history"
       Routes.MOST_PLAYED -> stringResource(R.string.nav_most_played) to "Top played tracks"
-      Routes.SEARCH -> stringResource(R.string.nav_search) to "Find songs, albums & playlists"
+      Routes.SEARCH -> stringResource(R.string.nav_search) to "Find songs, folders & playlists"
       Routes.YOUTUBE_MUSIC -> stringResource(R.string.nav_youtube_music) to null
       Routes.QUEUE -> stringResource(R.string.nav_queue) to "Up next"
       Routes.EQUALIZER -> stringResource(R.string.nav_equalizer) to "AudioFX & DSP presets"
@@ -330,7 +362,6 @@ fun SonoraApp(viewModel: SonoraViewModel) {
           containerColor = MaterialTheme.colorScheme.background,
           snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
           topBar = {
-            // Hide extra TopAppBar header on YouTube Music tab for full-height player immersion.
             if (currentRoute != Routes.YOUTUBE_MUSIC) {
               SonoraTopBar(
                 title = screenTitle,
@@ -349,8 +380,14 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
               if (showMiniPlayer) {
                 MiniPlayerBar(
+                  currentTrack = currentTrack,
+                  isPlaying = isPlaying,
+                  positionMs = positionMs,
+                  durationMs = durationMs,
                   onOpenNowPlaying = expandSheet,
-                  expandProgress = sheetProgress.value,
+                  onTogglePlayPause = viewModel::togglePlayPause,
+                  onSkipNext = viewModel::skipNext,
+                  expandProgressProvider = progressProvider,
                   onDragDelta = dragSheetBy,
                   onDragEnd = settleSheet,
                 )
@@ -381,199 +418,240 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             }
           },
         ) { innerPadding ->
-        NavHost(
-          navController = navController,
-          startDestination = Routes.HOME,
-          modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()),
-        ) {
-          val listPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+          // Fast, lightweight fade transitions for snappy navigation on low-RAM devices.
+          NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()),
+            enterTransition = { fadeIn(animationSpec = tween(110)) },
+            exitTransition = { fadeOut(animationSpec = tween(90)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(110)) },
+            popExitTransition = { fadeOut(animationSpec = tween(90)) },
+          ) {
+            val listPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
 
-          composable(Routes.HOME) {
-            HomeScreen(
-              playlistCount = playlists.size,
-              favoritesCount = favoritesCount,
-              recentCount = recentCount,
-              mostPlayedCount = mostPlayedCount,
-              hasAudioPermission = hasAudioPermission,
-              onNavigate = navigateTo,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.HOME) {
+              HomeScreen(
+                trackCount = allTracks.size,
+                folderCount = safFolders.size,
+                playlistCount = playlists.size,
+                favoritesCount = favoritesCount,
+                recentCount = recentCount,
+                mostPlayedCount = mostPlayedCount,
+                onNavigate = navigateTo,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.SONGS) {
-            LibraryCategoryScreen(
-              categoryTitle = "Songs",
-              categorySubtitle =
-                "Local audio files across MP3, AAC, M4A, FLAC, WAV, OGG, and Opus will appear here once scanned.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.SONGS) {
+              SongsScreen(
+                tracks = allTracks,
+                folderCount = safFolders.size,
+                savedTreeUris = preferences.safFolderUris,
+                currentTrackId = currentTrack?.id,
+                isScanning = isScanningSaf,
+                scanMessage = safMessage,
+                sortOrder = preferences.sortOrder,
+                onSelectSort = viewModel::setSortOrder,
+                onPickSafFolder = pickSafFolder,
+                onRescanFolders = { viewModel.rescanSafFolders() },
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.ALBUMS) {
-            LibraryCategoryScreen(
-              categoryTitle = "Albums",
-              categorySubtitle = "Browse local music grouped cleanly by album artwork and year.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.ALBUMS) {
+              LibraryCategoryScreen(
+                categoryTitle = "Albums",
+                categorySubtitle = "Pilih folder musik melalui SAF untuk menampilkan lagu.",
+                tracks = allTracks,
+                currentTrackId = currentTrack?.id,
+                sortOrder = preferences.sortOrder,
+                onSelectSort = viewModel::setSortOrder,
+                onPickSafFolder = pickSafFolder,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.ARTISTS) {
-            LibraryCategoryScreen(
-              categoryTitle = "Artists",
-              categorySubtitle = "Browse tracks grouped by artist and composer metadata.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.ARTISTS) {
+              LibraryCategoryScreen(
+                categoryTitle = "Artists",
+                categorySubtitle = "Pilih folder musik melalui SAF untuk menampilkan lagu.",
+                tracks = allTracks,
+                currentTrackId = currentTrack?.id,
+                sortOrder = preferences.sortOrder,
+                onSelectSort = viewModel::setSortOrder,
+                onPickSafFolder = pickSafFolder,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.GENRES) {
-            LibraryCategoryScreen(
-              categoryTitle = "Genres",
-              categorySubtitle = "Explore local songs categorized by genre tags.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.GENRES) {
+              LibraryCategoryScreen(
+                categoryTitle = "Genres",
+                categorySubtitle = "Pilih folder musik melalui SAF untuk menampilkan lagu.",
+                tracks = allTracks,
+                currentTrackId = currentTrack?.id,
+                sortOrder = preferences.sortOrder,
+                onSelectSort = viewModel::setSortOrder,
+                onPickSafFolder = pickSafFolder,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.FOLDERS) {
-            LibraryCategoryScreen(
-              categoryTitle = "Folders",
-              categorySubtitle = "Browse music folders on internal storage and SD cards.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.FOLDERS) {
+              FoldersScreen(
+                folders = safFolders,
+                savedTreeUris = preferences.safFolderUris,
+                currentTrackId = currentTrack?.id,
+                isScanning = isScanningSaf,
+                scanMessage = safMessage,
+                onPickSafFolder = pickSafFolder,
+                onRescanFolders = { viewModel.rescanSafFolders() },
+                onRemoveSafRoot = viewModel::removeSafFolder,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.PLAYLISTS) {
-            PlaylistsScreen(
-              playlists = playlists,
-              onCreatePlaylist = viewModel::createPlaylist,
-              onDeletePlaylist = viewModel::deletePlaylist,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.PLAYLISTS) {
+              PlaylistsScreen(
+                playlists = playlists,
+                onCreatePlaylist = viewModel::createPlaylist,
+                onDeletePlaylist = viewModel::deletePlaylist,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.YOUTUBE_MUSIC) {
-            YouTubeMusicScreen(
-              targetUrl = pendingYouTubeUrl,
-              onConsumeTargetUrl = viewModel::consumePendingYouTubeUrl,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.YOUTUBE_MUSIC) {
+              YouTubeMusicScreen(
+                targetUrl = pendingYouTubeUrl,
+                onConsumeTargetUrl = viewModel::consumePendingYouTubeUrl,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.FAVORITES) {
-            LibraryCategoryScreen(
-              categoryTitle = "Favorites",
-              categorySubtitle = "Tracks you mark as favorites will appear here.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.FAVORITES) {
+              LibraryCategoryScreen(
+                categoryTitle = "Favorites",
+                categorySubtitle = "Lagu favorit akan tampil di sini.",
+                tracks = emptyList(),
+                currentTrackId = currentTrack?.id,
+                sortOrder = preferences.sortOrder,
+                onSelectSort = viewModel::setSortOrder,
+                onPickSafFolder = pickSafFolder,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.RECENTLY_PLAYED) {
-            LibraryCategoryScreen(
-              categoryTitle = "Recently Played",
-              categorySubtitle = "Your latest listening sessions will be logged here.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.RECENTLY_PLAYED) {
+              LibraryCategoryScreen(
+                categoryTitle = "Recently Played",
+                categorySubtitle = "Riwayat lagu yang baru diputar akan tampil di sini.",
+                tracks = emptyList(),
+                currentTrackId = currentTrack?.id,
+                sortOrder = preferences.sortOrder,
+                onSelectSort = viewModel::setSortOrder,
+                onPickSafFolder = pickSafFolder,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.MOST_PLAYED) {
-            LibraryCategoryScreen(
-              categoryTitle = "Most Played",
-              categorySubtitle = "Your most played songs will be ranked here automatically.",
-              sortOrder = preferences.sortOrder,
-              onSelectSort = viewModel::setSortOrder,
-              hasAudioPermission = hasAudioPermission,
-              onRequestAudioPermission = requestAudioPermission,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.MOST_PLAYED) {
+              LibraryCategoryScreen(
+                categoryTitle = "Most Played",
+                categorySubtitle = "Lagu yang paling sering diputar akan tampil di sini.",
+                tracks = emptyList(),
+                currentTrackId = currentTrack?.id,
+                sortOrder = preferences.sortOrder,
+                onSelectSort = viewModel::setSortOrder,
+                onPickSafFolder = pickSafFolder,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.SEARCH) {
-            SearchScreen(
-              query = searchQuery,
-              onQueryChange = viewModel::updateSearchQuery,
-              playlists = playlists,
-              onOpenPlaylists = { navigateTo(Routes.PLAYLISTS) },
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.SEARCH) {
+              SearchScreen(
+                query = searchQuery,
+                onQueryChange = viewModel::updateSearchQuery,
+                tracks = allTracks,
+                currentTrackId = currentTrack?.id,
+                playlists = playlists,
+                onPlayTrack = viewModel::playTrack,
+                onOpenPlaylists = { navigateTo(Routes.PLAYLISTS) },
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.QUEUE) { QueueScreen(contentPadding = listPadding) }
+            composable(Routes.QUEUE) {
+              QueueScreen(
+                queue = playbackQueue,
+                currentTrackId = currentTrack?.id,
+                onPlayTrack = viewModel::playTrack,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.EQUALIZER) {
-            EqualizerScreen(
-              preferences = preferences,
-              capabilities = diagnostics?.effectCapabilities,
-              onSelectPreset = viewModel::setEqPreset,
-              onBandChange = viewModel::setEqBandLevel,
-              onBassBoostChange = viewModel::setBassBoost,
-              onVirtualizerChange = viewModel::setVirtualizer,
-              onLoudnessChange = viewModel::setLoudnessGain,
-              onReset = viewModel::resetEqualizer,
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.EQUALIZER) {
+              EqualizerScreen(
+                preferences = preferences,
+                capabilities = diagnostics?.effectCapabilities,
+                onSelectPreset = viewModel::setEqPreset,
+                onBandChange = viewModel::setEqBandLevel,
+                onBassBoostChange = viewModel::setBassBoost,
+                onVirtualizerChange = viewModel::setVirtualizer,
+                onLoudnessChange = viewModel::setLoudnessGain,
+                onReset = viewModel::resetEqualizer,
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.SETTINGS) {
-            SettingsScreen(
-              preferences = preferences,
-              diagnostics = diagnostics,
-              hasAudioPermission = hasAudioPermission,
-              hasNotificationPermission = hasNotificationPermission,
-              onThemeModeChange = viewModel::setThemeMode,
-              onDynamicColorChange = viewModel::setDynamicColor,
-              onGaplessChange = viewModel::setGaplessEnabled,
-              onCrossfadeChange = viewModel::setCrossfadeSeconds,
-              onRequestAudioPermission = requestAudioPermission,
-              onRequestNotificationPermission = requestNotificationPermission,
-              onOpenAudioLab = { navigateTo(Routes.AUDIO_LAB) },
-              contentPadding = listPadding,
-            )
-          }
+            composable(Routes.SETTINGS) {
+              SettingsScreen(
+                preferences = preferences,
+                diagnostics = diagnostics,
+                hasAudioPermission = hasAudioPermission,
+                hasNotificationPermission = hasNotificationPermission,
+                onThemeModeChange = viewModel::setThemeMode,
+                onDynamicColorChange = viewModel::setDynamicColor,
+                onGaplessChange = viewModel::setGaplessEnabled,
+                onCrossfadeChange = viewModel::setCrossfadeSeconds,
+                onRequestAudioPermission = requestAudioPermission,
+                onRequestNotificationPermission = requestNotificationPermission,
+                onOpenAudioLab = { navigateTo(Routes.AUDIO_LAB) },
+                contentPadding = listPadding,
+              )
+            }
 
-          composable(Routes.AUDIO_LAB) {
-            AudioLabScreen(
-              uiState = audioLabState,
-              onSubmitQuery = viewModel::analyzeAudioQuery,
-              onClear = viewModel::clearAudioLab,
-              contentPadding = listPadding,
-            )
+            composable(Routes.AUDIO_LAB) {
+              AudioLabScreen(
+                uiState = audioLabState,
+                onSubmitQuery = viewModel::analyzeAudioQuery,
+                onClear = viewModel::clearAudioLab,
+                contentPadding = listPadding,
+              )
+            }
           }
         }
-      }
       }
     }
 
     NowPlayingOverlay(
-      expandProgress = sheetProgress.value,
+      isMounted = isNowPlayingMounted,
+      expandProgressProvider = progressProvider,
       fullHeightPx = effectiveHeightPx,
+      currentTrack = currentTrack,
       isPlaying = isPlaying,
+      positionMs = positionMs,
+      durationMs = durationMs,
+      shuffleEnabled = shuffleEnabled,
+      repeatAll = repeatAll,
       lyricsState = lyricsState,
       lyricsEnabled = preferences.lyricsOverlayEnabled,
       visualizerEnabled = preferences.visualizerOverlayEnabled,
@@ -581,6 +659,12 @@ fun SonoraApp(viewModel: SonoraViewModel) {
       onDragDelta = dragSheetBy,
       onDragEnd = settleSheet,
       onDismiss = collapseSheet,
+      onTogglePlayPause = viewModel::togglePlayPause,
+      onSkipNext = viewModel::skipNext,
+      onSkipPrevious = viewModel::skipPrevious,
+      onSeekTo = viewModel::seekTo,
+      onToggleShuffle = viewModel::toggleShuffle,
+      onToggleRepeat = viewModel::toggleRepeatAll,
       onToggleLyrics = viewModel::toggleLyricsOverlay,
       onToggleVisualizer = viewModel::toggleVisualizerOverlay,
       onStartSleepTimer = viewModel::startSleepTimer,
