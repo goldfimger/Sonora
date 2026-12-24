@@ -1,14 +1,7 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -90,10 +83,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,14 +93,14 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.audio.AudioVisualizerEngine
+import com.example.core.audio.VISUALIZER_BAR_COUNT
 import com.example.domain.model.AudioTrack
 import com.example.ui.LyricsState
 import com.example.ui.SLEEP_TIMER_MAX_MINUTES
 import com.example.ui.SLEEP_TIMER_MIN_MINUTES
 import com.example.ui.navigation.Routes
-import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private val SLEEP_TIMER_PRESETS_MINUTES = listOf(15, 30, 45, 60, 90, 120)
 
@@ -119,6 +110,8 @@ fun NowPlayingOverlay(
   expandProgressProvider: () -> Float,
   fullHeightPx: Float,
   currentTrack: AudioTrack?,
+  artworkUrl: String?,
+  queue: List<AudioTrack>,
   isPlaying: Boolean,
   positionMs: Long,
   durationMs: Long,
@@ -127,6 +120,8 @@ fun NowPlayingOverlay(
   lyricsState: LyricsState,
   lyricsEnabled: Boolean,
   visualizerEnabled: Boolean,
+  visualizerBars: FloatArray,
+  hasRealVisualizerFft: Boolean,
   sleepTimerRemainingSeconds: Long?,
   onDragDelta: (Float) -> Unit,
   onDragEnd: (Float) -> Unit,
@@ -141,12 +136,16 @@ fun NowPlayingOverlay(
   onToggleVisualizer: () -> Unit,
   onStartSleepTimer: (Int) -> Unit,
   onCancelSleepTimer: () -> Unit,
+  onPlayQueueTrack: (AudioTrack, List<AudioTrack>) -> Unit,
+  onMoveQueueItem: (Int, Int) -> Unit,
+  onRemoveQueueItem: (String) -> Unit,
   onNavigateAndMinimize: (String) -> Unit,
 ) {
   BackHandler(enabled = isMounted, onBack = onDismiss)
   if (!isMounted) return
 
   var showTimerDialog by remember { mutableStateOf(false) }
+  var showQueueSheet by remember { mutableStateOf(false) }
   var isUserSeeking by remember { mutableStateOf(false) }
   var seekSliderValue by remember { mutableFloatStateOf(0f) }
   val scrollState = rememberScrollState()
@@ -157,7 +156,6 @@ fun NowPlayingOverlay(
 
   val dragState = rememberDraggableState { delta -> currentOnDragDelta(delta) }
 
-  // Lightweight nested scroll bridge so pulling down anywhere minimizes smoothly.
   val sheetNestedScroll = remember(scrollState) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -209,7 +207,6 @@ fun NowPlayingOverlay(
     else if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     else 0f
 
-  // Pure GPU-layer animation: zero recomposition and zero outline-clip churn per frame.
   Box(
     modifier =
       Modifier.fillMaxSize().drawBehind {
@@ -240,7 +237,6 @@ fun NowPlayingOverlay(
             .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        // Top drag pill handle (replaces back arrow)
         Box(
           modifier =
             Modifier.fillMaxWidth()
@@ -263,7 +259,6 @@ fun NowPlayingOverlay(
           )
         }
 
-        // Balanced vertical layout so top and bottom breathing space stay symmetrical.
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
           val minBodyHeight = maxHeight
 
@@ -276,7 +271,7 @@ fun NowPlayingOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly,
           ) {
-            // Group 1: 3-layer Artwork -> Beat Visualizer -> Synced Lyrics
+            // Group 1: 3-layer Artwork -> Real Beat-Synced Visualizer -> Synced Lyrics
             Box(
               modifier =
                 Modifier.widthIn(max = 380.dp)
@@ -286,16 +281,19 @@ fun NowPlayingOverlay(
                   .testTag("now_playing_artwork_stage"),
               contentAlignment = Alignment.Center,
             ) {
-              Image(
-                painter = painterResource(id = R.drawable.img_album_placeholder),
+              TrackStageArtwork(
+                trackId = currentTrack?.id,
+                artworkUrl = artworkUrl,
                 contentDescription = stringResource(R.string.cd_album_art),
-                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
               )
 
               if (visualizerEnabled) {
                 BeatVisualizerOverlay(
                   isPlaying = isPlaying,
+                  positionMs = positionMs,
+                  fftBars = visualizerBars,
+                  hasRealFft = hasRealVisualizerFft,
                   primaryColor = MaterialTheme.colorScheme.primary,
                   secondaryColor = MaterialTheme.colorScheme.secondary,
                   modifier = Modifier.fillMaxSize().testTag("now_playing_visualizer_overlay"),
@@ -459,7 +457,7 @@ fun NowPlayingOverlay(
               }
             }
 
-            // Group 4: Utility action row: EQ, Visualizer, Lyrics Toggle, Sleep Timer, Queue
+            // Group 4: Utility actions: EQ, Visualizer, Lyrics Toggle, Timer, Dedicated Queue Sheet
             Row(
               modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceEvenly,
@@ -501,8 +499,8 @@ fun NowPlayingOverlay(
               NowPlayingActionButton(
                 icon = Icons.AutoMirrored.Outlined.QueueMusic,
                 label = "Queue",
-                active = false,
-                onClick = { onNavigateAndMinimize(Routes.QUEUE) },
+                active = showQueueSheet,
+                onClick = { showQueueSheet = true },
                 testTag = "now_playing_queue_button",
               )
             }
@@ -510,6 +508,17 @@ fun NowPlayingOverlay(
         }
       }
     }
+  }
+
+  if (showQueueSheet) {
+    NowPlayingQueueSheet(
+      queue = queue,
+      currentTrackId = currentTrack?.id,
+      onPlayTrack = onPlayQueueTrack,
+      onMoveItem = onMoveQueueItem,
+      onRemoveItem = onRemoveQueueItem,
+      onDismiss = { showQueueSheet = false },
+    )
   }
 
   if (showTimerDialog) {
@@ -531,14 +540,17 @@ fun NowPlayingOverlay(
 @Composable
 private fun BeatVisualizerOverlay(
   isPlaying: Boolean,
+  positionMs: Long,
+  fftBars: FloatArray,
+  hasRealFft: Boolean,
   primaryColor: Color,
   secondaryColor: Color,
   modifier: Modifier = Modifier,
 ) {
   if (!isPlaying) {
-    // Lightweight flat standby line when paused / idle (zero animation overhead)
+    // Completely flat, motionless baseline while paused or idle
     Canvas(modifier = modifier) {
-      val barCount = 18
+      val barCount = VISUALIZER_BAR_COUNT
       val baselineY = size.height * 0.86f
       val horizontalPad = size.width * 0.10f
       val usableWidth = size.width - horizontalPad * 2f
@@ -560,41 +572,33 @@ private fun BeatVisualizerOverlay(
     return
   }
 
-  val transition = rememberInfiniteTransition(label = "beat_visualizer")
-  val phase by
-    transition.animateFloat(
-      initialValue = 0f,
-      targetValue = (Math.PI * 2).toFloat(),
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 1_100, easing = LinearEasing),
-          repeatMode = RepeatMode.Restart,
-        ),
-      label = "beat_phase",
-    )
+  val bars =
+    if (hasRealFft && fftBars.size == VISUALIZER_BAR_COUNT) {
+      fftBars
+    } else {
+      remember(positionMs / 100L) {
+        AudioVisualizerEngine.computeRhythmicEnvelope(positionMs, VISUALIZER_BAR_COUNT)
+      }
+    }
 
   Canvas(modifier = modifier) {
-    val barCount = 18
-    val centerY = size.height * 0.56f
-    val maxBarHeight = size.height * 0.38f
+    val barCount = VISUALIZER_BAR_COUNT
+    val baselineY = size.height * 0.86f
+    val maxBarHeight = size.height * 0.34f
     val horizontalPad = size.width * 0.10f
     val usableWidth = size.width - horizontalPad * 2f
     val step = usableWidth / barCount
     val barWidth = (step * 0.56f).coerceAtLeast(3f)
 
     for (i in 0 until barCount) {
-      val normalizedPos = (i - barCount / 2f) / (barCount / 2f)
-      val envelope = 1f - abs(normalizedPos) * 0.50f
-      val waveA = abs(sin(phase + i * 0.52f))
-      val waveB = abs(sin(phase * 1.5f - i * 0.32f))
-      val level = ((waveA * 0.6f + waveB * 0.4f) * envelope).coerceIn(0.14f, 1f)
-      val barHeight = maxBarHeight * level
+      val level = bars.getOrElse(i) { 0.08f }.coerceIn(0.06f, 1f)
+      val barHeight = (maxBarHeight * level).coerceAtLeast(3.dp.toPx())
       val x = horizontalPad + i * step + (step - barWidth) / 2f
-      val top = centerY - barHeight / 2f
+      val top = baselineY - barHeight
 
       val barColor =
-        if (i % 4 == 0) secondaryColor.copy(alpha = 0.72f)
-        else primaryColor.copy(alpha = 0.70f)
+        if (i in (barCount / 2 - 2)..(barCount / 2 + 1)) secondaryColor.copy(alpha = 0.80f)
+        else primaryColor.copy(alpha = 0.72f)
 
       drawRoundRect(
         color = barColor,

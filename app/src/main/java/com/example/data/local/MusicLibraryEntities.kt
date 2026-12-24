@@ -51,3 +51,21 @@ data class YouTubeMusicItemEntity(
   val itemType: String = "TRACK",
   val addedAtMs: Long = System.currentTimeMillis(),
 )
+
+@Entity(
+  tableName = "playlist_tracks",
+  indices = [Index(value = ["playlistId", "trackId"], unique = true)],
+)
+data class PlaylistTrackEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val playlistId: Long,
+  val trackId: String,
+  val title: String,
+  val artist: String,
+  val folderName: String,
+  val extension: String,
+  val sizeBytes: Long,
+  val contentUri: String,
+  val lrcUri: String? = null,
+  val addedAtMs: Long = System.currentTimeMillis(),
+)

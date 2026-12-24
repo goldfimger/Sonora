@@ -206,6 +206,7 @@ fun StatusPill(
 @Composable
 fun MiniPlayerBar(
   currentTrack: AudioTrack?,
+  artworkUrl: String? = null,
   isPlaying: Boolean,
   positionMs: Long,
   durationMs: Long,
@@ -262,10 +263,10 @@ fun MiniPlayerBar(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Image(
-          painter = painterResource(id = R.drawable.img_album_placeholder),
+        TrackStageArtwork(
+          trackId = currentTrack?.id,
+          artworkUrl = artworkUrl,
           contentDescription = stringResource(R.string.cd_album_art),
-          contentScale = ContentScale.Crop,
           modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
         )
         Spacer(modifier = Modifier.width(12.dp))

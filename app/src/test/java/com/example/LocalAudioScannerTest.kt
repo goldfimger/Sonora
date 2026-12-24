@@ -26,4 +26,13 @@ class LocalAudioScannerTest {
     assertEquals("flac", LocalAudioScanner.extensionOf("01. Intro.FLAC"))
     assertEquals("", LocalAudioScanner.extensionOf("noext"))
   }
+
+  @Test
+  fun shouldSkipDirectory_skipsAndroidAtRootAndHiddenDirs() {
+    assertTrue(LocalAudioScanner.shouldSkipDirectory("Android", isAtStorageRoot = true))
+    assertTrue(LocalAudioScanner.shouldSkipDirectory("android", isAtStorageRoot = true))
+    assertTrue(LocalAudioScanner.shouldSkipDirectory(".thumbnails", isAtStorageRoot = false))
+    assertFalse(LocalAudioScanner.shouldSkipDirectory("Music", isAtStorageRoot = true))
+    assertFalse(LocalAudioScanner.shouldSkipDirectory("Android", isAtStorageRoot = false))
+  }
 }

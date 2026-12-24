@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     FavoriteTrackEntity::class,
     PlaybackHistoryEntity::class,
     YouTubeMusicItemEntity::class,
+    PlaylistTrackEntity::class,
   ],
-  version = 2,
+  version = 3,
   exportSchema = false,
 )
 abstract class SonoraDatabase : RoomDatabase() {
@@ -46,6 +47,33 @@ abstract class SonoraDatabase : RoomDatabase() {
         }
       }
 
+    private val MIGRATION_2_3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `playlist_tracks` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `playlistId` INTEGER NOT NULL,
+              `trackId` TEXT NOT NULL,
+              `title` TEXT NOT NULL,
+              `artist` TEXT NOT NULL,
+              `folderName` TEXT NOT NULL,
+              `extension` TEXT NOT NULL,
+              `sizeBytes` INTEGER NOT NULL,
+              `contentUri` TEXT NOT NULL,
+              `lrcUri` TEXT,
+              `addedAtMs` INTEGER NOT NULL
+            )
+            """
+              .trimIndent()
+          )
+          db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_playlist_tracks_playlistId_trackId` ON `playlist_tracks` (`playlistId`, `trackId`)"
+          )
+        }
+      }
+
     fun getInstance(context: Context): SonoraDatabase {
       return INSTANCE
         ?: synchronized(this) {
@@ -55,7 +83,7 @@ abstract class SonoraDatabase : RoomDatabase() {
                 SonoraDatabase::class.java,
                 "sonora_library.db",
               )
-              .addMigrations(MIGRATION_1_2)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
               .build()
               .also { INSTANCE = it }
         }

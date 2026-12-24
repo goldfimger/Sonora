@@ -34,4 +34,28 @@ interface MusicLibraryDao {
 
   @Query("DELETE FROM youtube_music_items WHERE id = :itemId")
   suspend fun deleteYouTubeMusicItemById(itemId: Long)
+
+  @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY addedAtMs ASC")
+  fun observePlaylistTracks(playlistId: Long): Flow<List<PlaylistTrackEntity>>
+
+  @Query("SELECT * FROM playlist_tracks ORDER BY addedAtMs ASC")
+  fun observeAllPlaylistTracks(): Flow<List<PlaylistTrackEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.IGNORE)
+  suspend fun insertPlaylistTrack(item: PlaylistTrackEntity): Long
+
+  @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
+  suspend fun deletePlaylistTrack(playlistId: Long, trackId: String)
+
+  @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
+  suspend fun deleteTracksForPlaylist(playlistId: Long)
+
+  @Query("DELETE FROM playlist_tracks WHERE trackId = :trackId")
+  suspend fun deletePlaylistTracksByTrackId(trackId: String)
+
+  @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
+  suspend fun countPlaylistTracks(playlistId: Long): Int
+
+  @Query("UPDATE playlists SET trackCount = :count WHERE id = :playlistId")
+  suspend fun updatePlaylistTrackCount(playlistId: Long, count: Int)
 }

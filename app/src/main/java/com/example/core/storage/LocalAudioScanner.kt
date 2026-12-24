@@ -36,7 +36,11 @@ object LocalAudioScanner {
       "midi",
     )
 
-  private val SKIPPED_TOP_LEVEL_ANDROID_SUBDIRS = setOf("data", "obb")
+  fun shouldSkipDirectory(name: String, isAtStorageRoot: Boolean): Boolean {
+    if (name.startsWith(".")) return true
+    if (isAtStorageRoot && name.equals("Android", ignoreCase = true)) return true
+    return false
+  }
 
   fun isAudioFile(fileName: String): Boolean = extensionOf(fileName) in AUDIO_EXTENSIONS
 
@@ -141,12 +145,13 @@ object LocalAudioScanner {
     val lrcByBaseName = HashMap<String, File>()
     val subDirs = mutableListOf<File>()
 
+    val isRoot = depth == 0
     for (entry in entries) {
       val name = entry.name
       if (name.startsWith(".")) continue
 
       if (entry.isDirectory) {
-        if (dir.name.equals("Android", ignoreCase = true) && name.lowercase(Locale.ROOT) in SKIPPED_TOP_LEVEL_ANDROID_SUBDIRS) {
+        if (shouldSkipDirectory(name, isAtStorageRoot = isRoot)) {
           continue
         }
         subDirs.add(entry)

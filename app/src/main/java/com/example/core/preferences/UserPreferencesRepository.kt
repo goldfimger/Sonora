@@ -6,16 +6,27 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AudioSortOrder
 import com.example.domain.model.EqPreset
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 
 private val Context.sonoraDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "sonora_settings")
+
+data class SavedPlaybackState(
+  val lastTrackId: String? = null,
+  val queueTrackIds: List<String> = emptyList(),
+  val lastPositionMs: Long = 0L,
+  val shuffleEnabled: Boolean = false,
+  val repeatAll: Boolean = false,
+)
 
 data class UserPreferences(
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -46,6 +57,11 @@ class UserPreferencesRepository(private val context: Context) {
     val CROSSFADE_SEC = intPreferencesKey("crossfade_seconds")
     val LYRICS_OVERLAY = booleanPreferencesKey("lyrics_overlay_enabled")
     val VISUALIZER_OVERLAY = booleanPreferencesKey("visualizer_overlay_enabled")
+    val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
+    val LAST_QUEUE_IDS = stringPreferencesKey("last_queue_ids_json")
+    val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
+    val LAST_SHUFFLE = booleanPreferencesKey("last_shuffle_enabled")
+    val LAST_REPEAT_ALL = booleanPreferencesKey("last_repeat_all")
   }
 
   val preferencesFlow: Flow<UserPreferences> =
@@ -80,6 +96,48 @@ class UserPreferencesRepository(private val context: Context) {
         visualizerOverlayEnabled = prefs[Keys.VISUALIZER_OVERLAY] ?: true,
       )
     }
+
+  suspend fun loadPlaybackState(): SavedPlaybackState {
+    val prefs = context.sonoraDataStore.data.first()
+    val rawQueue = prefs[Keys.LAST_QUEUE_IDS]
+    val queueIds =
+      if (!rawQueue.isNullOrBlank()) {
+        runCatching {
+          val arr = JSONArray(rawQueue)
+          buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+              val id = arr.optString(i)
+              if (id.isNotBlank()) add(id)
+            }
+          }
+        }.getOrDefault(emptyList())
+      } else {
+        emptyList()
+      }
+    return SavedPlaybackState(
+      lastTrackId = prefs[Keys.LAST_TRACK_ID]?.takeIf { it.isNotBlank() },
+      queueTrackIds = queueIds,
+      lastPositionMs = (prefs[Keys.LAST_POSITION_MS] ?: 0L).coerceAtLeast(0L),
+      shuffleEnabled = prefs[Keys.LAST_SHUFFLE] ?: false,
+      repeatAll = prefs[Keys.LAST_REPEAT_ALL] ?: false,
+    )
+  }
+
+  suspend fun savePlaybackState(state: SavedPlaybackState) {
+    context.sonoraDataStore.edit { prefs ->
+      if (state.lastTrackId.isNullOrBlank()) {
+        prefs.remove(Keys.LAST_TRACK_ID)
+      } else {
+        prefs[Keys.LAST_TRACK_ID] = state.lastTrackId
+      }
+      val arr = JSONArray()
+      state.queueTrackIds.forEach { arr.put(it) }
+      prefs[Keys.LAST_QUEUE_IDS] = arr.toString()
+      prefs[Keys.LAST_POSITION_MS] = state.lastPositionMs.coerceAtLeast(0L)
+      prefs[Keys.LAST_SHUFFLE] = state.shuffleEnabled
+      prefs[Keys.LAST_REPEAT_ALL] = state.repeatAll
+    }
+  }
 
   suspend fun setThemeMode(mode: ThemeMode) {
     context.sonoraDataStore.edit { it[Keys.THEME_MODE] = mode.name }
