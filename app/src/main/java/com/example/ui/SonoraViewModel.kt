@@ -1,8 +1,6 @@
 package com.example.ui
 
 import android.app.Application
-import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,7 +9,7 @@ import com.example.core.compat.DeviceCompat
 import com.example.core.lyrics.LrcAutoLoader
 import com.example.core.preferences.UserPreferences
 import com.example.core.preferences.UserPreferencesRepository
-import com.example.core.storage.SafAudioScanner
+import com.example.core.storage.LocalAudioScanner
 import com.example.data.ai.AudioDiagnosticsRepository
 import com.example.data.local.LibraryRepository
 import com.example.data.local.PlaylistEntity
@@ -33,7 +31,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -127,23 +124,26 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
   val shuffleEnabled: StateFlow<Boolean> = playerEngine.shuffleEnabled
   val repeatAll: StateFlow<Boolean> = playerEngine.repeatAll
 
-  private val _safFolders = MutableStateFlow<List<AudioFolder>>(emptyList())
-  val safFolders: StateFlow<List<AudioFolder>> = _safFolders.asStateFlow()
+  private val _audioFolders = MutableStateFlow<List<AudioFolder>>(emptyList())
+  val audioFolders: StateFlow<List<AudioFolder>> = _audioFolders.asStateFlow()
 
   private val _allTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
   val allTracks: StateFlow<List<AudioTrack>> = _allTracks.asStateFlow()
 
-  private val _isScanningSaf = MutableStateFlow(false)
-  val isScanningSaf: StateFlow<Boolean> = _isScanningSaf.asStateFlow()
+  private val _isScanningLibrary = MutableStateFlow(false)
+  val isScanningLibrary: StateFlow<Boolean> = _isScanningLibrary.asStateFlow()
 
-  private val _safMessage = MutableStateFlow<String?>(null)
-  val safMessage: StateFlow<String?> = _safMessage.asStateFlow()
+  private val _scanMessage = MutableStateFlow<String?>(null)
+  val scanMessage: StateFlow<String?> = _scanMessage.asStateFlow()
 
   private val _diagnostics = MutableStateFlow<DeviceDiagnostics?>(null)
   val diagnostics: StateFlow<DeviceDiagnostics?> = _diagnostics.asStateFlow()
 
   private val _hasAudioPermission = MutableStateFlow(DeviceCompat.hasAudioPermission(application))
   val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
+
+  private val _hasAllFilesAccess = MutableStateFlow(DeviceCompat.hasAllFilesAccess(application))
+  val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
 
   private val _hasNotificationPermission =
     MutableStateFlow(DeviceCompat.hasNotificationPermission(application))
@@ -172,81 +172,38 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
   private var activeAiJob: Job? = null
   private var sleepTimerJob: Job? = null
-  private var safScanJob: Job? = null
+  private var scanJob: Job? = null
 
   init {
     refreshDiagnostics()
-    observeSavedSafFolders()
-  }
-
-  private fun observeSavedSafFolders() {
-    viewModelScope.launch {
-      prefsRepo.preferencesFlow
-        .map { it.safFolderUris }
-        .distinctUntilChanged()
-        .collect { uris ->
-          if (uris.isEmpty()) {
-            _safFolders.value = emptyList()
-            _allTracks.value = emptyList()
-          } else {
-            rescanSafFolders(uris)
-          }
-        }
+    if (_hasAllFilesAccess.value) {
+      rescanLocalLibrary()
     }
   }
 
-  fun addSafFolder(treeUri: Uri) {
+  fun rescanLocalLibrary() {
     val ctx = getApplication<Application>()
-    runCatching {
-      ctx.contentResolver.takePersistableUriPermission(
-        treeUri,
-        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-      )
-    }
-    viewModelScope.launch {
-      prefsRepo.addSafFolderUri(treeUri.toString())
-    }
-  }
-
-  fun removeSafFolder(treeUriString: String) {
-    val ctx = getApplication<Application>()
-    runCatching {
-      ctx.contentResolver.releasePersistableUriPermission(
-        Uri.parse(treeUriString),
-        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-      )
-    }
-    viewModelScope.launch {
-      prefsRepo.removeSafFolderUri(treeUriString)
-    }
-  }
-
-  fun rescanSafFolders(uris: Set<String> = preferences.value.safFolderUris) {
-    if (uris.isEmpty()) {
-      _safFolders.value = emptyList()
+    if (!DeviceCompat.hasAllFilesAccess(ctx)) {
+      _hasAllFilesAccess.value = false
+      _audioFolders.value = emptyList()
       _allTracks.value = emptyList()
-      _safMessage.value = null
+      _scanMessage.value = null
       return
     }
-    safScanJob?.cancel()
-    safScanJob =
+    scanJob?.cancel()
+    scanJob =
       viewModelScope.launch {
-        _isScanningSaf.value = true
-        _safMessage.value = null
+        _isScanningLibrary.value = true
+        _scanMessage.value = null
         val result =
           withContext(Dispatchers.IO) {
-            SafAudioScanner.scanTrees(getApplication(), uris)
+            LocalAudioScanner.scanAllStorage(ctx)
           }
-        _safFolders.value = result.folders
+        _audioFolders.value = result.folders
         _allTracks.value = result.tracks
-        _isScanningSaf.value = false
+        _isScanningLibrary.value = false
         if (result.folders.isEmpty()) {
-          _safMessage.value =
-            if (result.skippedUris.isNotEmpty()) {
-              "Izin folder kedaluwarsa. Pilih ulang folder musik."
-            } else {
-              "Tidak ditemukan file audio di folder yang dipilih."
-            }
+          _scanMessage.value = "Tidak ditemukan file audio di penyimpanan internal atau kartu SD."
         }
       }
   }
@@ -269,8 +226,15 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun refreshPermissions() {
     val ctx = getApplication<Application>()
+    val hadAllFiles = _hasAllFilesAccess.value
+    val nowHasAllFiles = DeviceCompat.hasAllFilesAccess(ctx)
     _hasAudioPermission.value = DeviceCompat.hasAudioPermission(ctx)
+    _hasAllFilesAccess.value = nowHasAllFiles
     _hasNotificationPermission.value = DeviceCompat.hasNotificationPermission(ctx)
+
+    if (nowHasAllFiles && (!hadAllFiles || _allTracks.value.isEmpty()) && !_isScanningLibrary.value) {
+      rescanLocalLibrary()
+    }
   }
 
   fun refreshDiagnostics() {

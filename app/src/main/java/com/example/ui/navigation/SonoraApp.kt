@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -135,17 +136,12 @@ fun SonoraApp(viewModel: SonoraViewModel) {
 
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
   val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-  val safFolders by viewModel.safFolders.collectAsStateWithLifecycle()
+  val audioFolders by viewModel.audioFolders.collectAsStateWithLifecycle()
   val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
-  val isScanningSaf by viewModel.isScanningSaf.collectAsStateWithLifecycle()
-  val safMessage by viewModel.safMessage.collectAsStateWithLifecycle()
+  val isScanningLibrary by viewModel.isScanningLibrary.collectAsStateWithLifecycle()
+  val scanMessage by viewModel.scanMessage.collectAsStateWithLifecycle()
   val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
   val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
-  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
-  val positionMs by viewModel.playbackPositionMs.collectAsStateWithLifecycle()
-  val durationMs by viewModel.playbackDurationMs.collectAsStateWithLifecycle()
-  val shuffleEnabled by viewModel.shuffleEnabled.collectAsStateWithLifecycle()
-  val repeatAll by viewModel.repeatAll.collectAsStateWithLifecycle()
   val pendingYouTubeUrl by viewModel.pendingYouTubeUrl.collectAsStateWithLifecycle()
   val openYouTubeTabEvent by viewModel.openYouTubeTabEvent.collectAsStateWithLifecycle()
   val favoritesCount by viewModel.favoritesCount.collectAsStateWithLifecycle()
@@ -153,11 +149,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
   val mostPlayedCount by viewModel.mostPlayedCount.collectAsStateWithLifecycle()
   val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
   val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
+  val hasAllFilesAccess by viewModel.hasAllFilesAccess.collectAsStateWithLifecycle()
   val hasNotificationPermission by viewModel.hasNotificationPermission.collectAsStateWithLifecycle()
   val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-  val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
-  val sleepTimerRemainingSeconds by
-    viewModel.sleepTimerRemainingSeconds.collectAsStateWithLifecycle()
   val sleepTimerFinishedMessage by
     viewModel.sleepTimerFinishedMessage.collectAsStateWithLifecycle()
   val audioLabState by viewModel.audioLabState.collectAsStateWithLifecycle()
@@ -234,12 +228,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     }
   }
 
-  val safFolderPickerLauncher =
-    rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocumentTree()) { uri ->
-      if (uri != null) {
-        viewModel.addSafFolder(uri)
-      }
-    }
+  val context = LocalContext.current
   val audioPermissionLauncher =
     rememberLauncherForActivityResult(contract = ActivityResultContracts.RequestPermission()) {
       viewModel.refreshPermissions()
@@ -260,9 +249,15 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  val pickSafFolder: () -> Unit = { safFolderPickerLauncher.launch(null) }
   val requestAudioPermission: () -> Unit = {
     audioPermissionLauncher.launch(DeviceCompat.requiredAudioPermission())
+  }
+  val requestAllFilesAccess: () -> Unit = {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      runCatching { context.startActivity(DeviceCompat.createAllFilesAccessIntent(context)) }
+    } else {
+      requestAudioPermission()
+    }
   }
   val requestNotificationPermission: () -> Unit = {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -310,7 +305,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
       Routes.GENRES -> stringResource(R.string.nav_genres) to "Browse music genres"
       Routes.FOLDERS ->
         stringResource(R.string.nav_folders) to
-          if (safFolders.isNotEmpty()) "${safFolders.size} folder audio" else "SAF audio folders"
+          if (audioFolders.isNotEmpty()) "${audioFolders.size} folder audio" else "Folder audio"
       Routes.PLAYLISTS -> stringResource(R.string.nav_playlists) to "Saved collections"
       Routes.FAVORITES -> stringResource(R.string.nav_favorites) to "Saved favorite tracks"
       Routes.RECENTLY_PLAYED -> stringResource(R.string.nav_recent) to "Listening history"
@@ -379,14 +374,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
           bottomBar = {
             Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
               if (showMiniPlayer) {
-                MiniPlayerBar(
-                  currentTrack = currentTrack,
-                  isPlaying = isPlaying,
-                  positionMs = positionMs,
-                  durationMs = durationMs,
+                MiniPlayerHost(
+                  viewModel = viewModel,
                   onOpenNowPlaying = expandSheet,
-                  onTogglePlayPause = viewModel::togglePlayPause,
-                  onSkipNext = viewModel::skipNext,
                   expandProgressProvider = progressProvider,
                   onDragDelta = dragSheetBy,
                   onDragEnd = settleSheet,
@@ -433,7 +423,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             composable(Routes.HOME) {
               HomeScreen(
                 trackCount = allTracks.size,
-                folderCount = safFolders.size,
+                folderCount = audioFolders.size,
                 playlistCount = playlists.size,
                 favoritesCount = favoritesCount,
                 recentCount = recentCount,
@@ -446,15 +436,15 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             composable(Routes.SONGS) {
               SongsScreen(
                 tracks = allTracks,
-                folderCount = safFolders.size,
-                savedTreeUris = preferences.safFolderUris,
+                folderCount = audioFolders.size,
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
-                isScanning = isScanningSaf,
-                scanMessage = safMessage,
+                isScanning = isScanningLibrary,
+                scanMessage = scanMessage,
                 sortOrder = preferences.sortOrder,
                 onSelectSort = viewModel::setSortOrder,
-                onPickSafFolder = pickSafFolder,
-                onRescanFolders = { viewModel.rescanSafFolders() },
+                onRequestAllFilesAccess = requestAllFilesAccess,
+                onRescan = viewModel::rescanLocalLibrary,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -463,12 +453,13 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             composable(Routes.ALBUMS) {
               LibraryCategoryScreen(
                 categoryTitle = "Albums",
-                categorySubtitle = "Pilih folder musik melalui SAF untuk menampilkan lagu.",
+                categorySubtitle = "Aktifkan Akses Semua File untuk menampilkan lagu.",
                 tracks = allTracks,
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
                 sortOrder = preferences.sortOrder,
                 onSelectSort = viewModel::setSortOrder,
-                onPickSafFolder = pickSafFolder,
+                onRequestAllFilesAccess = requestAllFilesAccess,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -477,12 +468,13 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             composable(Routes.ARTISTS) {
               LibraryCategoryScreen(
                 categoryTitle = "Artists",
-                categorySubtitle = "Pilih folder musik melalui SAF untuk menampilkan lagu.",
+                categorySubtitle = "Aktifkan Akses Semua File untuk menampilkan lagu.",
                 tracks = allTracks,
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
                 sortOrder = preferences.sortOrder,
                 onSelectSort = viewModel::setSortOrder,
-                onPickSafFolder = pickSafFolder,
+                onRequestAllFilesAccess = requestAllFilesAccess,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -491,12 +483,13 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             composable(Routes.GENRES) {
               LibraryCategoryScreen(
                 categoryTitle = "Genres",
-                categorySubtitle = "Pilih folder musik melalui SAF untuk menampilkan lagu.",
+                categorySubtitle = "Aktifkan Akses Semua File untuk menampilkan lagu.",
                 tracks = allTracks,
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
                 sortOrder = preferences.sortOrder,
                 onSelectSort = viewModel::setSortOrder,
-                onPickSafFolder = pickSafFolder,
+                onRequestAllFilesAccess = requestAllFilesAccess,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -504,14 +497,13 @@ fun SonoraApp(viewModel: SonoraViewModel) {
 
             composable(Routes.FOLDERS) {
               FoldersScreen(
-                folders = safFolders,
-                savedTreeUris = preferences.safFolderUris,
+                folders = audioFolders,
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
-                isScanning = isScanningSaf,
-                scanMessage = safMessage,
-                onPickSafFolder = pickSafFolder,
-                onRescanFolders = { viewModel.rescanSafFolders() },
-                onRemoveSafRoot = viewModel::removeSafFolder,
+                isScanning = isScanningLibrary,
+                scanMessage = scanMessage,
+                onRequestAllFilesAccess = requestAllFilesAccess,
+                onRescan = viewModel::rescanLocalLibrary,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -539,10 +531,11 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                 categoryTitle = "Favorites",
                 categorySubtitle = "Lagu favorit akan tampil di sini.",
                 tracks = emptyList(),
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
                 sortOrder = preferences.sortOrder,
                 onSelectSort = viewModel::setSortOrder,
-                onPickSafFolder = pickSafFolder,
+                onRequestAllFilesAccess = requestAllFilesAccess,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -553,10 +546,11 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                 categoryTitle = "Recently Played",
                 categorySubtitle = "Riwayat lagu yang baru diputar akan tampil di sini.",
                 tracks = emptyList(),
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
                 sortOrder = preferences.sortOrder,
                 onSelectSort = viewModel::setSortOrder,
-                onPickSafFolder = pickSafFolder,
+                onRequestAllFilesAccess = requestAllFilesAccess,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -567,10 +561,11 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                 categoryTitle = "Most Played",
                 categorySubtitle = "Lagu yang paling sering diputar akan tampil di sini.",
                 tracks = emptyList(),
+                hasAllFilesAccess = hasAllFilesAccess,
                 currentTrackId = currentTrack?.id,
                 sortOrder = preferences.sortOrder,
                 onSelectSort = viewModel::setSortOrder,
-                onPickSafFolder = pickSafFolder,
+                onRequestAllFilesAccess = requestAllFilesAccess,
                 onPlayTrack = viewModel::playTrack,
                 contentPadding = listPadding,
               )
@@ -642,37 +637,105 @@ fun SonoraApp(viewModel: SonoraViewModel) {
       }
     }
 
-    NowPlayingOverlay(
+    NowPlayingHost(
+      viewModel = viewModel,
       isMounted = isNowPlayingMounted,
       expandProgressProvider = progressProvider,
       fullHeightPx = effectiveHeightPx,
-      currentTrack = currentTrack,
-      isPlaying = isPlaying,
-      positionMs = positionMs,
-      durationMs = durationMs,
-      shuffleEnabled = shuffleEnabled,
-      repeatAll = repeatAll,
-      lyricsState = lyricsState,
       lyricsEnabled = preferences.lyricsOverlayEnabled,
       visualizerEnabled = preferences.visualizerOverlayEnabled,
-      sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
       onDragDelta = dragSheetBy,
       onDragEnd = settleSheet,
       onDismiss = collapseSheet,
-      onTogglePlayPause = viewModel::togglePlayPause,
-      onSkipNext = viewModel::skipNext,
-      onSkipPrevious = viewModel::skipPrevious,
-      onSeekTo = viewModel::seekTo,
-      onToggleShuffle = viewModel::toggleShuffle,
-      onToggleRepeat = viewModel::toggleRepeatAll,
-      onToggleLyrics = viewModel::toggleLyricsOverlay,
-      onToggleVisualizer = viewModel::toggleVisualizerOverlay,
-      onStartSleepTimer = viewModel::startSleepTimer,
-      onCancelSleepTimer = viewModel::cancelSleepTimer,
       onNavigateAndMinimize = { route ->
         collapseSheet()
         navigateTo(route)
       },
     )
   }
+}
+
+/**
+ * Isolated leaf host collecting high-frequency playback ticks (500ms) so the root Scaffold,
+ * NavHost, and library lists experience zero recomposition during music playback.
+ */
+@Composable
+private fun MiniPlayerHost(
+  viewModel: SonoraViewModel,
+  onOpenNowPlaying: () -> Unit,
+  expandProgressProvider: () -> Float,
+  onDragDelta: (Float) -> Unit,
+  onDragEnd: (Float) -> Unit,
+) {
+  val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+  val positionMs by viewModel.playbackPositionMs.collectAsStateWithLifecycle()
+  val durationMs by viewModel.playbackDurationMs.collectAsStateWithLifecycle()
+
+  MiniPlayerBar(
+    currentTrack = currentTrack,
+    isPlaying = isPlaying,
+    positionMs = positionMs,
+    durationMs = durationMs,
+    onOpenNowPlaying = onOpenNowPlaying,
+    onTogglePlayPause = viewModel::togglePlayPause,
+    onSkipNext = viewModel::skipNext,
+    expandProgressProvider = expandProgressProvider,
+    onDragDelta = onDragDelta,
+    onDragEnd = onDragEnd,
+  )
+}
+
+@Composable
+private fun NowPlayingHost(
+  viewModel: SonoraViewModel,
+  isMounted: Boolean,
+  expandProgressProvider: () -> Float,
+  fullHeightPx: Float,
+  lyricsEnabled: Boolean,
+  visualizerEnabled: Boolean,
+  onDragDelta: (Float) -> Unit,
+  onDragEnd: (Float) -> Unit,
+  onDismiss: () -> Unit,
+  onNavigateAndMinimize: (String) -> Unit,
+) {
+  val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+  val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+  val positionMs by viewModel.playbackPositionMs.collectAsStateWithLifecycle()
+  val durationMs by viewModel.playbackDurationMs.collectAsStateWithLifecycle()
+  val shuffleEnabled by viewModel.shuffleEnabled.collectAsStateWithLifecycle()
+  val repeatAll by viewModel.repeatAll.collectAsStateWithLifecycle()
+  val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+  val sleepTimerRemainingSeconds by
+    viewModel.sleepTimerRemainingSeconds.collectAsStateWithLifecycle()
+
+  NowPlayingOverlay(
+    isMounted = isMounted,
+    expandProgressProvider = expandProgressProvider,
+    fullHeightPx = fullHeightPx,
+    currentTrack = currentTrack,
+    isPlaying = isPlaying,
+    positionMs = positionMs,
+    durationMs = durationMs,
+    shuffleEnabled = shuffleEnabled,
+    repeatAll = repeatAll,
+    lyricsState = lyricsState,
+    lyricsEnabled = lyricsEnabled,
+    visualizerEnabled = visualizerEnabled,
+    sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
+    onDragDelta = onDragDelta,
+    onDragEnd = onDragEnd,
+    onDismiss = onDismiss,
+    onTogglePlayPause = viewModel::togglePlayPause,
+    onSkipNext = viewModel::skipNext,
+    onSkipPrevious = viewModel::skipPrevious,
+    onSeekTo = viewModel::seekTo,
+    onToggleShuffle = viewModel::toggleShuffle,
+    onToggleRepeat = viewModel::toggleRepeatAll,
+    onToggleLyrics = viewModel::toggleLyricsOverlay,
+    onToggleVisualizer = viewModel::toggleVisualizerOverlay,
+    onStartSleepTimer = viewModel::startSleepTimer,
+    onCancelSleepTimer = viewModel::cancelSleepTimer,
+    onNavigateAndMinimize = onNavigateAndMinimize,
+  )
 }

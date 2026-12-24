@@ -3,10 +3,14 @@ package com.example.core.compat
 import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaCodecList
 import android.media.audiofx.AudioEffect
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.example.domain.model.AudioEffectCapabilities
 import com.example.domain.model.DecoderTier
@@ -30,6 +34,28 @@ object DeviceCompat {
   fun hasAudioPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, requiredAudioPermission()) ==
       PackageManager.PERMISSION_GRANTED
+
+  fun hasAllFilesAccess(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.isExternalStorageManager()
+    } else {
+      hasAudioPermission(context)
+    }
+
+  fun createAllFilesAccessIntent(context: Context): Intent {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val perApp =
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+          data = Uri.parse("package:${context.packageName}")
+        }
+      if (perApp.resolveActivity(context.packageManager) != null) perApp
+      else Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.parse("package:${context.packageName}")
+      }
+    }
+  }
 
   fun requiresNotificationPermission(): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU

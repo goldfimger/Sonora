@@ -71,7 +71,7 @@ fun HomeScreen(
     listOf(
       LibraryTile(
         title = "Songs",
-        subtitle = if (trackCount > 0) "$trackCount songs" else "Pick SAF folder",
+        subtitle = if (trackCount > 0) "$trackCount songs" else "All songs",
         icon = Icons.Outlined.MusicNote,
         route = Routes.SONGS,
         testTag = "home_tile_songs",
@@ -82,7 +82,7 @@ fun HomeScreen(
       LibraryTile("Genres", "By genre", Icons.Outlined.Category, Routes.GENRES, "home_tile_genres"),
       LibraryTile(
         title = "Folders",
-        subtitle = if (folderCount > 0) "$folderCount audio folders" else "Browse via SAF",
+        subtitle = if (folderCount > 0) "$folderCount audio folders" else "Audio folders",
         icon = Icons.Outlined.Folder,
         route = Routes.FOLDERS,
         testTag = "home_tile_folders",
@@ -200,30 +200,41 @@ private fun LibraryCategoryTileCard(
 ) {
   Card(
     onClick = onClick,
-    modifier = modifier.height(98.dp).testTag(tile.testTag),
-    shape = RoundedCornerShape(18.dp),
+    modifier = modifier.height(104.dp).testTag(tile.testTag),
+    shape = RoundedCornerShape(20.dp),
     colors =
       CardDefaults.cardColors(
         containerColor =
           if (tile.accent) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
           } else {
-            MaterialTheme.colorScheme.surfaceContainer
+            MaterialTheme.colorScheme.surfaceContainerLow
           }
       ),
   ) {
     Column(
-      modifier = Modifier.fillMaxSize().padding(12.dp),
+      modifier = Modifier.fillMaxSize().padding(14.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
-      Icon(
-        imageVector = tile.icon,
-        contentDescription = null,
-        tint =
-          if (tile.accent) MaterialTheme.colorScheme.primary
-          else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(22.dp),
-      )
+      Box(
+        modifier =
+          Modifier.size(34.dp)
+            .clip(CircleShape)
+            .background(
+              if (tile.accent) MaterialTheme.colorScheme.primaryContainer
+              else MaterialTheme.colorScheme.surfaceContainerHigh
+            ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = tile.icon,
+          contentDescription = null,
+          tint =
+            if (tile.accent) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
+        )
+      }
       Column {
         Text(
           text = tile.title,
@@ -233,7 +244,7 @@ private fun LibraryCategoryTileCard(
         )
         Text(
           text = tile.subtitle,
-          style = MaterialTheme.typography.labelSmall,
+          style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,

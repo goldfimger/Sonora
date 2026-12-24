@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -87,14 +87,14 @@ private fun formatFileSize(sizeBytes: Long): String {
 fun SongsScreen(
   tracks: List<AudioTrack>,
   folderCount: Int,
-  savedTreeUris: Set<String>,
+  hasAllFilesAccess: Boolean,
   currentTrackId: String?,
   isScanning: Boolean,
   scanMessage: String?,
   sortOrder: AudioSortOrder,
   onSelectSort: (AudioSortOrder) -> Unit,
-  onPickSafFolder: () -> Unit,
-  onRescanFolders: () -> Unit,
+  onRequestAllFilesAccess: () -> Unit,
+  onRescan: () -> Unit,
   onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -112,14 +112,14 @@ fun SongsScreen(
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     item {
-      SafFolderControlCard(
+      AllFilesAccessCard(
+        hasAllFilesAccess = hasAllFilesAccess,
         audioFolderCount = folderCount,
         trackCount = tracks.size,
-        hasSavedRoots = savedTreeUris.isNotEmpty(),
         isScanning = isScanning,
         message = scanMessage,
-        onPickSafFolder = onPickSafFolder,
-        onRescanFolders = onRescanFolders,
+        onRequestAllFilesAccess = onRequestAllFilesAccess,
+        onRescan = onRescan,
       )
     }
 
@@ -150,8 +150,10 @@ fun SongsScreen(
     } else if (!isScanning) {
       item {
         EmptyLibraryStateCard(
-          title = "Belum ada lagu",
-          body = "Pilih folder musik melalui SAF agar semua file audio dan lirik .lrc terbaca otomatis.",
+          title = if (hasAllFilesAccess) "Tidak ada file audio" else "Izin akses file diperlukan",
+          body =
+            if (hasAllFilesAccess) "Letakkan file musik di penyimpanan internal atau kartu SD lalu pindai ulang."
+            else "Aktifkan Akses Semua File agar Sonora otomatis menampilkan semua folder berisi audio.",
         )
       }
     }
@@ -161,13 +163,12 @@ fun SongsScreen(
 @Composable
 fun FoldersScreen(
   folders: List<AudioFolder>,
-  savedTreeUris: Set<String>,
+  hasAllFilesAccess: Boolean,
   currentTrackId: String?,
   isScanning: Boolean,
   scanMessage: String?,
-  onPickSafFolder: () -> Unit,
-  onRescanFolders: () -> Unit,
-  onRemoveSafRoot: (String) -> Unit,
+  onRequestAllFilesAccess: () -> Unit,
+  onRescan: () -> Unit,
   onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -191,31 +192,31 @@ fun FoldersScreen(
   ) {
     if (selectedFolder == null) {
       item {
-        SafFolderControlCard(
+        AllFilesAccessCard(
+          hasAllFilesAccess = hasAllFilesAccess,
           audioFolderCount = folders.size,
           trackCount = folders.sumOf { it.trackCount },
-          hasSavedRoots = savedTreeUris.isNotEmpty(),
           isScanning = isScanning,
           message = scanMessage,
-          onPickSafFolder = onPickSafFolder,
-          onRescanFolders = onRescanFolders,
+          onRequestAllFilesAccess = onRequestAllFilesAccess,
+          onRescan = onRescan,
         )
       }
 
       if (folders.isEmpty() && !isScanning) {
         item {
           EmptyLibraryStateCard(
-            title = "Belum ada folder audio",
-            body = "Tekan Pilih Folder untuk membuka penyimpanan internal atau kartu SD melalui SAF.",
+            title = if (hasAllFilesAccess) "Belum ada folder audio" else "Izin akses file diperlukan",
+            body =
+              if (hasAllFilesAccess) "Hanya folder yang berisi file audio yang ditampilkan di sini."
+              else "Aktifkan Akses Semua File untuk memindai folder audio otomatis di memori internal dan kartu SD.",
           )
         }
       } else {
         items(folders, key = { it.id }) { folder ->
           AudioFolderCard(
             folder = folder,
-            canRemoveRoot = folder.treeUri in savedTreeUris && folders.count { it.treeUri == folder.treeUri } == 1,
             onOpen = { selectedFolderId = folder.id },
-            onRemoveRoot = { onRemoveSafRoot(folder.treeUri) },
           )
         }
       }
@@ -278,10 +279,11 @@ fun LibraryCategoryScreen(
   categoryTitle: String,
   categorySubtitle: String,
   tracks: List<AudioTrack>,
+  hasAllFilesAccess: Boolean,
   currentTrackId: String?,
   sortOrder: AudioSortOrder,
   onSelectSort: (AudioSortOrder) -> Unit,
-  onPickSafFolder: () -> Unit,
+  onRequestAllFilesAccess: () -> Unit,
   onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -298,45 +300,21 @@ fun LibraryCategoryScreen(
       ),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    if (sortedTracks.isEmpty()) {
+    if (!hasAllFilesAccess) {
       item {
-        Card(
-          modifier = Modifier.fillMaxWidth(),
-          shape = RoundedCornerShape(18.dp),
-          colors =
-            CardDefaults.cardColors(
-              containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-            ),
-        ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Text(
-              text = "Pilih folder musik (SAF)",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = categorySubtitle,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Button(
-              onClick = onPickSafFolder,
-              modifier = Modifier.testTag("grant_audio_permission_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.CreateNewFolder,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text("Pilih Folder")
-            }
-          }
-        }
+        AllFilesAccessCard(
+          hasAllFilesAccess = false,
+          audioFolderCount = 0,
+          trackCount = 0,
+          isScanning = false,
+          message = null,
+          onRequestAllFilesAccess = onRequestAllFilesAccess,
+          onRescan = {},
+        )
       }
+    }
+
+    if (sortedTracks.isEmpty()) {
       item {
         EmptyLibraryStateCard(title = "Belum ada $categoryTitle", body = categorySubtitle)
       }
@@ -368,21 +346,23 @@ fun LibraryCategoryScreen(
 }
 
 @Composable
-private fun SafFolderControlCard(
+private fun AllFilesAccessCard(
+  hasAllFilesAccess: Boolean,
   audioFolderCount: Int,
   trackCount: Int,
-  hasSavedRoots: Boolean,
   isScanning: Boolean,
   message: String?,
-  onPickSafFolder: () -> Unit,
-  onRescanFolders: () -> Unit,
+  onRequestAllFilesAccess: () -> Unit,
+  onRescan: () -> Unit,
 ) {
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(18.dp),
     colors =
       CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        containerColor =
+          if (hasAllFilesAccess) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+          else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
       ),
   ) {
     Column(
@@ -396,14 +376,14 @@ private fun SafFolderControlCard(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Folder Musik (SAF)",
+            text = if (hasAllFilesAccess) "Akses Semua File Aktif" else "Izin Akses Semua File",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
           )
           Text(
             text =
               if (isScanning) "Memindai folder audio…"
-              else if (trackCount > 0) "$audioFolderCount folder · $trackCount lagu ditemukan"
+              else if (trackCount > 0) "$audioFolderCount folder audio · $trackCount lagu"
               else message ?: "Hanya menampilkan folder yang berisi file audio.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -414,34 +394,32 @@ private fun SafFolderControlCard(
         }
       }
 
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (!hasAllFilesAccess) {
         Button(
-          onClick = onPickSafFolder,
-          modifier = Modifier.testTag("saf_pick_folder_button"),
+          onClick = onRequestAllFilesAccess,
+          modifier = Modifier.testTag("grant_all_files_access_button"),
         ) {
           Icon(
-            imageVector = Icons.Outlined.CreateNewFolder,
+            imageVector = Icons.Outlined.Shield,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
           )
           Spacer(modifier = Modifier.width(6.dp))
-          Text(if (hasSavedRoots) "Tambah Folder" else "Pilih Folder")
+          Text("Izinkan Akses File")
         }
-
-        if (hasSavedRoots) {
-          OutlinedButton(
-            onClick = onRescanFolders,
-            enabled = !isScanning,
-            modifier = Modifier.testTag("saf_rescan_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.Refresh,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Pindai Ulang")
-          }
+      } else {
+        OutlinedButton(
+          onClick = onRescan,
+          enabled = !isScanning,
+          modifier = Modifier.testTag("rescan_library_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.Refresh,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Pindai Ulang")
         }
       }
     }
@@ -451,13 +429,11 @@ private fun SafFolderControlCard(
 @Composable
 private fun AudioFolderCard(
   folder: AudioFolder,
-  canRemoveRoot: Boolean,
   onOpen: () -> Unit,
-  onRemoveRoot: () -> Unit,
 ) {
   Card(
     onClick = onOpen,
-    modifier = Modifier.fillMaxWidth().testTag("saf_folder_card_${folder.name}"),
+    modifier = Modifier.fillMaxWidth().testTag("audio_folder_card_${folder.name}"),
     shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
   ) {
@@ -486,18 +462,6 @@ private fun AudioFolderCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-      }
-      if (canRemoveRoot) {
-        IconButton(
-          onClick = onRemoveRoot,
-          modifier = Modifier.testTag("saf_remove_folder_${folder.name}"),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.DeleteOutline,
-            contentDescription = stringResource(R.string.action_delete),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
       }
     }
   }
